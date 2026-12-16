@@ -75,49 +75,15 @@ let runningSource: CoreSource = 'bundled'
 // ==================== 生命周期 ====================
 
 export function init(context: unknown) {
-  const saved = selectSavedCore()
-  if (saved) {
-    try {
-      const remoteCore = evaluateCore(saved.code)
-      remoteCore.init(context, createEnv(saved.version, 'remote'))
-      core = remoteCore
-      runningVersion = saved.version
-      runningSource = 'remote'
-      console.info('%s 已启动热更新版本 v%s（内置 v%s）', LOG_PREFIX, saved.version, BUNDLED_VERSION)
-      return
-    } catch (error) {
-      // init 可能已经执行了一部分；回退后内置版本会再注册一遍钩子，宁可重复也不能让插件整个失效。
-      console.error('%s 热更新版本 v%s 启动失败，回退到内置版本:', LOG_PREFIX, saved.version, error)
-      blockVersion(saved.version)
-    }
-  }
-
+  // 本地自定义构建：始终优先使用内置本体，避免被 DataStore 中缓存的远程版本覆盖
   core = __sonaLoadBundledCore()
   core.init(context, createEnv(BUNDLED_VERSION, 'bundled'))
-  console.info('%s 已启动内置版本 v%s', LOG_PREFIX, BUNDLED_VERSION)
+  console.info('%s 已启动本地内置版本 v%s', LOG_PREFIX, BUNDLED_VERSION)
 }
 
 export function load() {
   if (!core) return
-
-  try {
-    core.load()
-  } catch (error) {
-    if (runningSource === 'remote') {
-      console.error('%s 热更新版本 v%s 加载失败，下次启动将回退到内置版本:', LOG_PREFIX, runningVersion, error)
-      blockVersion(runningVersion)
-      safeToast('error', `Sona v${runningVersion} 加载失败，重启客户端后将回退到 v${BUNDLED_VERSION}`)
-    }
-    throw error
-  }
-
-  if (runningSource === 'remote') {
-    DataStore.set(BOOT_KEY, { version: runningVersion, pending: false, failures: 0 } satisfies BootRecord)
-  }
-
-  window.setTimeout(() => {
-    void checkForCoreUpdate()
-  }, UPDATE_CHECK_DELAY_MS)
+  core.load()
 }
 
 // ==================== 调试入口 ====================

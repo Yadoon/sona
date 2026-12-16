@@ -27,6 +27,7 @@ import {
   type OpggNormalModeChampion,
   type OpggPosition,
   type OpggRankedPosition,
+  type OpggRuneBuild,
   type OpggTier,
   type OpggItemBuild,
 } from '@/lib/opgg-api'
@@ -690,10 +691,17 @@ function getItemBuildWinRate(build: OpggItemBuild): number {
 }
 
 function sortItemBuildsByWinRate(builds: OpggItemBuild[]): OpggItemBuild[] {
-  return [...builds].sort((a, b) => {
+  const reliable = builds.filter((build) => build.play >= 20)
+  const pool = reliable.length > 0 ? reliable : builds
+  return [...pool].sort((a, b) => {
     const winRateDiff = getItemBuildWinRate(b) - getItemBuildWinRate(a)
     return winRateDiff || b.pick_rate - a.pick_rate || b.play - a.play
   })
+}
+
+function formatBuildWinRateTag(build: OpggItemBuild): string {
+  if (build.play <= 0) return ''
+  return ` · ${((build.win / build.play) * 100).toFixed(1)}%`
 }
 
 function createItemSetBlock(type: string, itemIds: number[]): ItemSetBlock | null {
@@ -719,21 +727,33 @@ function buildItemSetBlocks(recommendation: BuildRecommendation): ItemSetBlock[]
   const coreItems = sortItemBuildsByWinRate(recommendation.coreItems)
   const lastItems = sortItemBuildsByWinRate(recommendation.lastItems)
 
-  starterItems.slice(0, 3).forEach((build, index) => {
-    appendItemSetBlock(blocks, `${index + 1}. 出门装`, build.ids)
-  })
-
-  appendItemSetBlock(blocks, `${blocks.length + 1}. 鞋子`, flattenItemBuilds(boots))
-
-  if (prismItems.length > 0) {
-    appendItemSetBlock(blocks, `${blocks.length + 1}. 棱彩装备`, flattenItemBuilds(prismItems))
+  // 1. 出门装：只留最优 1 套
+  if (starterItems.length > 0) {
+    appendItemSetBlock(blocks, `1. 出门装${formatBuildWinRateTag(starterItems[0])}`, starterItems[0].ids)
   }
 
-  coreItems.slice(0, 5).forEach((build, index) => {
-    appendItemSetBlock(blocks, `${blocks.length + 1}. 核心装 ${index + 1}`, build.ids)
+  // 2. 鞋子：最多 3 双
+  appendItemSetBlock(blocks, `${blocks.length + 1}. 鞋子`, flattenItemBuilds(boots).slice(0, 3))
+
+  // 棱彩装备（斗魂等模式）：最多 6 件
+  if (prismItems.length > 0) {
+    appendItemSetBlock(blocks, `${blocks.length + 1}. 棱彩装备`, flattenItemBuilds(prismItems).slice(0, 6))
+  }
+
+  // 3. 核心装：最多 2 套（首选 + 备选），标题标出胜率
+  const topCoreBuilds = coreItems.slice(0, 2)
+  const coreItemIdSet = new Set<number>()
+  topCoreBuilds.forEach((build, index) => {
+    const label = index === 0 ? '核心装（首选）' : '核心装（备选）'
+    appendItemSetBlock(blocks, `${blocks.length + 1}. ${label}${formatBuildWinRateTag(build)}`, build.ids)
+    build.ids.forEach((id) => coreItemIdSet.add(Number(id)))
   })
 
-  appendItemSetBlock(blocks, `${blocks.length + 1}. 后续装备`, sortItemIdsByPriceDesc(flattenItemBuilds(lastItems)))
+  // 4. 后续备选：剔除核心装里已有的装备，只留胜率最高的 6 件
+  const topLastItemIds = flattenItemBuilds(lastItems)
+    .filter((id) => !coreItemIdSet.has(id))
+    .slice(0, 6)
+  appendItemSetBlock(blocks, `${blocks.length + 1}. 后续备选`, sortItemIdsByPriceDesc(topLastItemIds))
 
   return blocks
 }
@@ -863,6 +883,11 @@ interface ItemSetUpsertPlan {
  * Game/Config/Champions 写出新的 RIOT_ItemSet_N.json，且不会覆盖旧编号文件。
  * 所以只有首次创建、推荐内容变化或需要清理 LCU 内重复项时才允许 PUT。
  */
+function isSonaManagedItemSet(itemSet: ItemSet): boolean {
+  return (typeof itemSet.uid === 'string' && itemSet.uid.startsWith('sona-'))
+    || (typeof itemSet.title === 'string' && itemSet.title.startsWith(SONA_ITEM_SET_TITLE_PREFIX))
+}
+
 function planManagedItemSetUpsert(existingItemSets: ItemSet[], nextItemSets: ItemSet[]): ItemSetUpsertPlan {
   const mergedItemSets: ItemSet[] = []
   const matchedNextIndexes = new Set<number>()
@@ -875,6 +900,12 @@ function planManagedItemSetUpsert(existingItemSets: ItemSet[], nextItemSets: Ite
     )
 
     if (nextIndex < 0) {
+      // 自动清理旧英雄/旧模式的 [Sona] 方案，只保留玩家自建方案与当前对局方案
+      if (isSonaManagedItemSet(existingItemSet)) {
+        changed = true
+        removedDuplicates += 1
+        continue
+      }
       mergedItemSets.push(existingItemSet)
       continue
     }
@@ -1269,8 +1300,130 @@ async function applySavedSmartSummonerSpells(context: RecommendationContext): Pr
   }
 }
 
-async function applySavedSmartLoadout(context: RecommendationContext): Promise<void> {
-  const [runeRestored, spellsRestored] = await Promise.all([
+function pickBestRecommendedRuneBuild(recommendation: BuildRecommendation): SmartRuneSnapshot | null {
+  const candidates = (recommendation.runePages ?? []).filter((rune: OpggRuneBuild) =>
+    rune.primary_page_id > 0
+    && rune.secondary_page_id > 0
+    && Array.isArray(rune.primary_rune_ids) && rune.primary_rune_ids.length >= 4
+    && Array.isArray(rune.secondary_rune_ids) && rune.secondary_rune_ids.length >= 2
+    && Array.isArray(rune.stat_mod_ids) && rune.stat_mod_ids.length >= 3,
+  )
+  if (candidates.length === 0) return null
+
+  const reliable = candidates.filter((item) => item.play >= 20)
+  const pool = reliable.length > 0 ? reliable : candidates
+  const best = [...pool].sort((a, b) => {
+    const rateA = a.play > 0 ? a.win / a.play : 0
+    const rateB = b.play > 0 ? b.win / b.play : 0
+    if (rateB !== rateA) return rateB - rateA
+    return b.play - a.play
+  })[0]
+
+  return {
+    primaryStyleId: best.primary_page_id,
+    subStyleId: best.secondary_page_id,
+    selectedPerkIds: [
+      ...best.primary_rune_ids.slice(0, 4),
+      ...best.secondary_rune_ids.slice(0, 2),
+      ...best.stat_mod_ids.slice(0, 3),
+    ],
+  }
+}
+
+function pickBestRecommendedSummonerSpells(recommendation: BuildRecommendation): SmartSpellSnapshot | null {
+  const candidates = (recommendation.summonerSpells ?? []).filter((item) =>
+    Array.isArray(item.ids)
+    && item.ids.length >= 2
+    && item.ids[0] > 0
+    && item.ids[1] > 0
+    && item.ids[0] !== item.ids[1],
+  )
+  if (candidates.length === 0) return null
+
+  const reliable = candidates.filter((item) => item.play >= 20)
+  const pool = reliable.length > 0 ? reliable : candidates
+  const best = [...pool].sort((a, b) => {
+    const rateA = a.play > 0 ? a.win / a.play : 0
+    const rateB = b.play > 0 ? b.win / b.play : 0
+    if (rateB !== rateA) return rateB - rateA
+    return b.play - a.play
+  })[0]
+
+  return {
+    spell1Id: best.ids[0],
+    spell2Id: best.ids[1],
+  }
+}
+
+async function applyRecommendedRunePage(
+  context: RecommendationContext,
+  recommendation: BuildRecommendation,
+): Promise<boolean> {
+  if (!store.get('smartBuildRecommendation')) return false
+  if (!currentChampionLocked) return false
+  if (!isCurrentRecommendationContext(context)) return false
+
+  const runeKey = getSmartRuneKey(context)
+  if (!runeKey || lastAppliedRuneKey === runeKey || runeApplyInFlightKeys.has(runeKey)) return false
+
+  const bestRune = pickBestRecommendedRuneBuild(recommendation)
+  if (!bestRune || !isValidRunePage(bestRune)) return false
+
+  runeApplyInFlightKeys.add(runeKey)
+  try {
+    lastAutoAppliedRuneSignature = getRunePageSignature(bestRune)
+    suppressRuneSaveUntil = Date.now() + RUNE_APPLY_SUPPRESS_MS
+    const pageName = getSmartRunePageName(context)
+    await lcu.applyRunePage({
+      name: pageName,
+      primaryStyleId: bestRune.primaryStyleId,
+      subStyleId: bestRune.subStyleId,
+      selectedPerkIds: [...bestRune.selectedPerkIds],
+    })
+    lastAppliedRuneKey = runeKey
+    logger.info('[OPGG] 已自动应用推荐符文 → key=%s, page=%s', runeKey, pageName)
+    return true
+  } finally {
+    runeApplyInFlightKeys.delete(runeKey)
+  }
+}
+
+async function applyRecommendedSummonerSpells(
+  context: RecommendationContext,
+  recommendation: BuildRecommendation,
+): Promise<boolean> {
+  if (!store.get('smartBuildRecommendation')) return false
+  if (!currentChampionLocked) return false
+  if (!isCurrentRecommendationContext(context)) return false
+
+  const spellKey = getSmartSpellKey(context)
+  if (!spellKey || lastAppliedSpellKey === spellKey || spellApplyInFlightKeys.has(spellKey)) return false
+
+  const bestSpells = pickBestRecommendedSummonerSpells(recommendation)
+  if (!bestSpells || !isValidSummonerSpells(bestSpells)) return false
+
+  spellApplyInFlightKeys.add(spellKey)
+  try {
+    suppressSpellSaveUntil = Date.now() + SPELL_APPLY_SUPPRESS_MS
+    await lcu.updateMySelection({
+      spell1Id: bestSpells.spell1Id,
+      spell2Id: bestSpells.spell2Id,
+    })
+    lastAppliedSpellKey = spellKey
+    lastObservedSpellKey = spellKey
+    lastObservedSpellSignature = getSummonerSpellSignature(bestSpells)
+    logger.info('[OPGG] 已自动应用推荐召唤师技能 → key=%s, spells=%s', spellKey, lastObservedSpellSignature)
+    return true
+  } finally {
+    spellApplyInFlightKeys.delete(spellKey)
+  }
+}
+
+async function applySavedSmartLoadout(
+  context: RecommendationContext,
+  cacheEntry?: RecommendationCacheEntry | null,
+): Promise<void> {
+  let [runeRestored, spellsRestored] = await Promise.all([
     applySavedSmartRunePage(context).catch((err) => {
       logger.warn('[OPGG] 智能符文自动恢复失败:', err)
       return false
@@ -1280,6 +1433,30 @@ async function applySavedSmartLoadout(context: RecommendationContext): Promise<v
       return false
     }),
   ])
+
+  // 若本地无历史记录，自动回退套用 OP.GG / ARAM.GG 胜率最高的推荐符文与召唤师技能
+  if (!runeRestored || !spellsRestored) {
+    const entry = cacheEntry ?? ensureRecommendationPrefetch(context)
+    const recommendation = entry ? await entry.promise.catch(() => null) : null
+    if (recommendation && store.get('smartBuildRecommendation') && currentChampionLocked && isCurrentRecommendationContext(context)) {
+      const [recRuneApplied, recSpellsApplied] = await Promise.all([
+        runeRestored
+          ? Promise.resolve(false)
+          : applyRecommendedRunePage(context, recommendation).catch((err) => {
+            logger.warn('[OPGG] 自动应用推荐符文失败:', err)
+            return false
+          }),
+        spellsRestored
+          ? Promise.resolve(false)
+          : applyRecommendedSummonerSpells(context, recommendation).catch((err) => {
+            logger.warn('[OPGG] 自动应用推荐召唤师技能失败:', err)
+            return false
+          }),
+      ])
+      runeRestored = runeRestored || recRuneApplied
+      spellsRestored = spellsRestored || recSpellsApplied
+    }
+  }
 
   if (!runeRestored && !spellsRestored) return
 
@@ -1294,7 +1471,10 @@ async function applySavedSmartLoadout(context: RecommendationContext): Promise<v
   })
 }
 
-function syncSavedSmartLoadoutWhenReady(context: RecommendationContext): void {
+function syncSavedSmartLoadoutWhenReady(
+  context: RecommendationContext,
+  cacheEntry?: RecommendationCacheEntry | null,
+): void {
   if (!store.get('smartBuildRecommendation')) return
   if (!currentChampionLocked) return
 
@@ -1309,7 +1489,7 @@ function syncSavedSmartLoadoutWhenReady(context: RecommendationContext): void {
     smartLoadoutRestoreTimer = null
     if (!snapshot) return
 
-    applySavedSmartLoadout(snapshot).catch((err) => {
+    applySavedSmartLoadout(snapshot, cacheEntry).catch((err) => {
       logger.warn('[OPGG] 智能配置自动恢复失败:', err)
     })
   }, SMART_LOADOUT_RESTORE_DEBOUNCE_MS)
@@ -1410,7 +1590,7 @@ async function refreshContext(session?: ChampSelectSession) {
         syncRecommendedItemSetWhenReady(cacheEntry)
       }
       if (currentChampionLocked) {
-        syncSavedSmartLoadoutWhenReady(currentContext)
+        syncSavedSmartLoadoutWhenReady(currentContext, cacheEntry)
         const timerPhase = currentSession.timer?.phase
         if (timerPhase === 'FINALIZATION' || timerPhase === 'GAME_STARTING') {
           void persistFinalSmartLoadoutSnapshot(currentSession, { ...currentContext }, `champ-select:${timerPhase}`)
@@ -1485,17 +1665,24 @@ async function loadAramggKiwiRecommendation(
       logger.warn('[OPGG] KIWI 基础配装请求失败，将只使用 ARAM.GG 数据:', err)
       return null
     }),
-    aramggApi.getChampionRecommendation(context.championId),
+    aramggApi.getChampionRecommendation(context.championId).catch((err) => {
+      logger.warn('[ARAMGG] 海克斯推荐请求失败，将回退使用 OP.GG 大乱斗数据:', err)
+      return null
+    }),
     aramggApi.getMayhemAugmentsZhCn().catch((err) => {
       logger.warn('[ARAMGG] 海克斯稀有度请求失败，将尝试使用客户端资源兜底:', err)
       return {} as AramggMayhemAugments
     }),
   ])
 
+  if (!opggChampion && !aramgg) {
+    throw new Error('ARAM.GG 与 OP.GG 配装数据均请求失败')
+  }
+
   const normal = opggChampion && isNormalChampion(opggChampion) ? opggChampion : null
   const data = opggChampion?.data
-  const aramggCoreItems = mapAramggCoreItemBuilds(aramgg.coreItemBuilds)
-  const aramggLastItems = mapAramggItems(aramgg.items)
+  const aramggCoreItems = aramgg ? mapAramggCoreItemBuilds(aramgg.coreItemBuilds) : []
+  const aramggLastItems = aramgg ? mapAramggItems(aramgg.items) : []
 
   // ARAM.GG 偶尔会在页面结构升级后暂时解析不到装备数据。海克斯模式仍然
   // 需要优先使用它的专属数据，但每个空分段都必须退回 OP.GG，避免生成的
@@ -1512,9 +1699,9 @@ async function loadAramggKiwiRecommendation(
   return {
     mode,
     modeLabel: getModeLabel(mode, context),
-    version: aramgg.championStats?.version || opggChampion?.meta.version || context.gameVersion || '',
+    version: aramgg?.championStats?.version || opggChampion?.meta.version || context.gameVersion || '',
     position,
-    summary: getAramggSummaryLines(aramgg),
+    summary: aramgg ? getAramggSummaryLines(aramgg) : (opggChampion ? getSummaryLines(opggChampion) : []),
     summonerSpells: normal?.data.summoner_spells ?? [],
     starterItems: data?.starter_items ?? [],
     boots: data?.boots ?? [],
@@ -1523,7 +1710,7 @@ async function loadAramggKiwiRecommendation(
     lastItems: aramggLastItems.length > 0 ? aramggLastItems : (data?.last_items ?? []),
     runePages: [],
     matchups: [],
-    augments: mapAramggAugments(aramgg.augments, mayhemAugments),
+    augments: aramgg ? mapAramggAugments(aramgg.augments, mayhemAugments) : [],
     meta: undefined,
   }
 }
@@ -1941,22 +2128,26 @@ async function openRecommendationPanel(anchor: HTMLElement, contextOverride?: Re
   closePanel()
   activePanelKey = cacheEntry?.key ?? ''
 
-  const manager = document.getElementById('lol-uikit-layer-manager-wrapper') ?? document.body
+  const manager = document.body
   const root = document.createElement('div')
   root.id = PANEL_ID
   root.style.cssText = [
     'position:fixed',
     'inset:0',
     'z-index:19002',
-    'width:0',
-    'height:0',
-    'overflow:visible',
+    'display:flex',
+    'align-items:center',
+    'justify-content:center',
+    'padding:20px',
+    'box-sizing:border-box',
     'pointer-events:none',
   ].join(';')
 
   const container = document.createElement('div')
   container.style.cssText = [
-    'position:absolute',
+    'position:relative',
+    'max-width:100%',
+    'max-height:100%',
     'opacity:0',
     'visibility:hidden',
     'pointer-events:auto',
@@ -2017,21 +2208,12 @@ async function openRecommendationPanel(anchor: HTMLElement, contextOverride?: Re
   )
   manager.appendChild(root)
 
-  const rect = anchor.getBoundingClientRect()
-  const width = container.offsetWidth
-  const height = container.offsetHeight
-  const margin = 8
-  const left = Math.max(20, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 20))
-  const top = Math.max(20, rect.top - height - margin)
-
-  container.style.left = `${left}px`
-  container.style.top = `${top}px`
   container.style.visibility = 'visible'
   container.style.opacity = '1'
 
   outsideCloseHandler = (event: MouseEvent) => {
     const target = event.target as Node
-    if (!root.contains(target) && !anchor.contains(target)) {
+    if (!container.contains(target) && !anchor.contains(target)) {
       closePanel()
     }
   }
@@ -2053,14 +2235,6 @@ async function openRecommendationPanel(anchor: HTMLElement, contextOverride?: Re
         handleTierChange,
         handlePositionChange,
       )
-
-      const updatedRect = anchor.getBoundingClientRect()
-      const updatedWidth = container.offsetWidth
-      const updatedHeight = container.offsetHeight
-      const updatedLeft = Math.max(20, Math.min(updatedRect.left + updatedRect.width / 2 - updatedWidth / 2, window.innerWidth - updatedWidth - 20))
-      const updatedTop = Math.max(20, updatedRect.top - updatedHeight - margin)
-      container.style.left = `${updatedLeft}px`
-      container.style.top = `${updatedTop}px`
     })
   }
 }
