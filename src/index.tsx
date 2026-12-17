@@ -12,6 +12,7 @@ import { injector } from '@/lib/InjectorManager'
 import { lcu } from '@/lib/lcu'
 import { initPluginResolver } from '@/lib/plugin-resolver'
 import { installEmberHook } from '@/lib/ember-hook'
+import { installClientModalHook } from '@/lib/client-modal'
 import { registerChromaRules } from '@/lib/features/chroma-unlock'
 import { checkForUpdates } from '@/lib/update-checker'
 import { maybeShowUpdateNotes } from '@/lib/features/update-notes-popup'
@@ -89,6 +90,7 @@ export function init(context: PenguContext, env?: ShellEnv) {
 
   // 必须在 init 阶段注册 RCP hook——要赶在客户端调用 getEmber 之前
   installEmberHook(context)
+  installClientModalHook(context)
   registerChromaRules()
 
   logger.printBanner()

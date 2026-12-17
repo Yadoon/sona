@@ -13,7 +13,11 @@ import { AnnualReportPage } from '@/components/pages/AnnualReportPage'
 import { DebugPage } from '@/components/pages/DebugPage'
 import { UpdatePage } from '@/components/pages/UpdatePage'
 import { HomeIcon, GamepadIcon, PaletteIcon, SettingsIcon, InfoIcon, BugIcon, ZapIcon, GiftIcon, TrophyIcon } from '@/components/ui/icons'
-import { onModalVisibilityChange, isModalVisible, closeModal } from '@/lib/modal'
+import { StoreAssistantModal } from '@/components/ui/StoreAssistantModal'
+import { StoreBuyerFloatingPill } from '@/components/ui/StoreBuyerFloatingPill'
+import { onModalVisibilityChange, isModalVisible, openModal, closeModal } from '@/lib/modal'
+import { lcu, type RewardsGrant } from '@/lib/lcu'
+import { getDaojuSession, refreshDaojuFreeChest, subscribeDaojuSession } from '@/lib/features/store-buyer'
 import { store } from '@/lib/store'
 import { getUpdateState, onUpdateStateChange, type UpdateState } from '@/lib/update-checker'
 import { useI18n } from '@/i18n'
@@ -37,7 +41,13 @@ const updateSidebarItemConfig: Omit<SidebarItem, 'label'> & { labelKey: Translat
   id: 'update', icon: <ZapIcon />, labelKey: 'nav.updateAvailable',
 }
 
-function PageContent({ pageId }: { pageId: string }) {
+function PageContent({
+  pageId,
+  onOpenStoreAssistant,
+}: {
+  pageId: string
+  onOpenStoreAssistant: () => void
+}) {
   switch (pageId) {
     case 'update':
       return <UpdatePage />
@@ -46,9 +56,9 @@ function PageContent({ pageId }: { pageId: string }) {
     case 'annual':
       return <AnnualReportPage />
     case 'tools':
-      return <ToolsPage />
+      return <ToolsPage onOpenStoreAssistant={onOpenStoreAssistant} />
     case 'rewards':
-      return <RewardsPage />
+      return <RewardsPage onOpenStoreAssistant={onOpenStoreAssistant} />
     case 'beautify':
       return <BeautifyPage />
     case 'settings':
@@ -69,6 +79,9 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(store.get('sidebarCollapsed'))
   const [devMode, setDevMode] = useState(store.get('developerMode'))
   const [updateState, setUpdateState] = useState<UpdateState>(() => getUpdateState())
+  const [storeAssistantOpen, setStoreAssistantOpen] = useState(false)
+  const [pendingGrantsCount, setPendingGrantsCount] = useState(0)
+  const [freeChestLeft, setFreeChestLeft] = useState(() => getDaojuSession().freeChestLeft ?? 0)
 
   useEffect(() => {
     return onModalVisibilityChange((v) => {
@@ -101,19 +114,69 @@ export function App() {
     })
   }, [activePageId])
 
+  // 监听待领取奖励数量（通行证 PENDING_SELECTION + 商城免费宝箱），用于侧边栏红点提醒
+  useEffect(() => {
+    lcu.getRewardGrants('PENDING_SELECTION')
+      .then((grants) => {
+        setPendingGrantsCount((grants ?? []).filter((g) => g.info.status === 'PENDING_SELECTION').length)
+      })
+      .catch(() => {})
+
+    const unsubGrants = lcu.observe('/lol-rewards/v1/grants', (event) => {
+      const data = event.data as RewardsGrant[] | null
+      if (!Array.isArray(data)) return
+      setPendingGrantsCount(data.filter((g) => g?.info?.status === 'PENDING_SELECTION').length)
+    })
+
+    const unsubDaoju = subscribeDaojuSession((s) => {
+      setFreeChestLeft(s.freeChestLeft ?? 0)
+    })
+
+    // 启动后分阶段检测与 DOM 监听 #rpcs-login-helper2：确保刚进客户端无需先切去主页/商城也能自动拿齐大区和 Cookie
+    let disposed = false
+    const tryRefresh = () => {
+      if (disposed) return
+      const cur = getDaojuSession()
+      if (cur.creds.areaId && cur.creds.roleId && cur.freeChestLeft !== null) {
+        observer.disconnect()
+        return
+      }
+      void refreshDaojuFreeChest()
+    }
+
+    const observer = new MutationObserver(() => {
+      if (document.getElementById('rpcs-login-helper2')) {
+        window.setTimeout(tryRefresh, 1000)
+      }
+    })
+    observer.observe(document.documentElement, { childList: true, subtree: true })
+
+    const retryTimers = [1500, 4000, 8000, 14000].map((ms) => window.setTimeout(tryRefresh, ms))
+
+    return () => {
+      disposed = true
+      observer.disconnect()
+      retryTimers.forEach((id) => window.clearTimeout(id))
+      unsubGrants()
+      unsubDaoju()
+    }
+  }, [])
+
   // 动态构建侧边栏项目
   const sidebarItems = useMemo(() => {
+    const rewardBadge = pendingGrantsCount + (freeChestLeft > 0 ? 1 : 0)
     const makeItem = (item: Omit<SidebarItem, 'label'> & { labelKey: TranslationKey }): SidebarItem => ({
       id: item.id,
       icon: item.icon,
       label: t(item.labelKey),
+      badge: item.id === 'rewards' && rewardBadge > 0 ? rewardBadge : undefined,
     })
     const baseItems = baseSidebarItemConfigs.map(makeItem)
     const items = updateState.status === 'available'
       ? [makeItem(updateSidebarItemConfig), ...baseItems]
       : baseItems
     return devMode ? [...items, makeItem(debugSidebarItemConfig)] : items
-  }, [devMode, t, updateState.status])
+  }, [devMode, t, updateState.status, pendingGrantsCount, freeChestLeft])
 
   const handleClose = () => {
     closeModal()
@@ -129,24 +192,41 @@ export function App() {
   }
 
   return (
-    <Modal
-      open={visible}
-      onClose={handleClose}
-      width={900}
-      height={560}
-    >
-      <div className="sona-layout">
-        <Sidebar
-          items={sidebarItems}
-          activeId={activePageId}
-          onSelect={setActivePageId}
-          collapsed={sidebarCollapsed}
-          onToggle={handleToggleSidebar}
-        />
-        <div className="sona-content">
-          <PageContent pageId={activePageId} />
+    <>
+      <Modal
+        open={visible}
+        onClose={handleClose}
+        width={900}
+        height={560}
+      >
+        <div className="sona-layout">
+          <Sidebar
+            items={sidebarItems}
+            activeId={activePageId}
+            onSelect={setActivePageId}
+            collapsed={sidebarCollapsed}
+            onToggle={handleToggleSidebar}
+          />
+          <div className="sona-content">
+            <PageContent
+              pageId={activePageId}
+              onOpenStoreAssistant={() => setStoreAssistantOpen(true)}
+            />
+          </div>
         </div>
-      </div>
-    </Modal>
+      </Modal>
+      <StoreAssistantModal
+        open={storeAssistantOpen}
+        onClose={() => setStoreAssistantOpen(false)}
+      />
+      <StoreBuyerFloatingPill
+        hidden={storeAssistantOpen}
+        onOpenDetails={() => {
+          openModal()
+          setActivePageId('tools')
+          setStoreAssistantOpen(true)
+        }}
+      />
+    </>
   )
 }

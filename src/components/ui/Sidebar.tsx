@@ -9,6 +9,7 @@ export interface SidebarItem {
   id: string
   icon: ReactNode
   label: string
+  badge?: number
 }
 
 export interface SidebarProps {
@@ -44,8 +45,14 @@ export function Sidebar({ items, activeId, onSelect, collapsed, onToggle }: Side
             onClick={() => onSelect(item.id)}
             title={collapsed ? item.label : undefined}
           >
-            <span className="sona-sidebar-item-icon">{item.icon}</span>
+            <span className="sona-sidebar-item-icon">
+              {item.icon}
+              {collapsed && (item.badge ?? 0) > 0 && <span className="sona-sidebar-dot" />}
+            </span>
             {!collapsed && <span className="sona-sidebar-item-label">{item.label}</span>}
+            {!collapsed && (item.badge ?? 0) > 0 && (
+              <span className="sona-sidebar-badge">{item.badge}</span>
+            )}
           </button>
         ))}
       </nav>

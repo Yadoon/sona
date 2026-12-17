@@ -1,0 +1,389 @@
+/* Sona Store Assistant Modal & Floating Progress Pill */
+
+.sona-store-modal {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 20px 24px 18px;
+  gap: 12px;
+  color: #f0e6d2;
+  overflow: hidden;
+}
+
+.sona-store-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 28px;
+}
+
+.sona-store-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #f0e6d2;
+  letter-spacing: 1px;
+}
+
+.sona-store-wallets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.sona-store-wallet-chip {
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: rgba(1, 10, 19, 0.65);
+  border: 1px solid rgba(200, 170, 110, 0.22);
+  color: #c8aa6e;
+}
+
+.sona-store-creds {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(1, 10, 19, 0.55);
+  border: 1px solid rgba(200, 170, 110, 0.2);
+  border-radius: 4px;
+}
+
+.sona-store-creds-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sona-store-creds-hint {
+  margin: 0;
+  font-size: 11px;
+  color: #a09b8c;
+  line-height: 1.45;
+}
+
+.sona-store-creds-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #a09b8c;
+}
+
+.sona-store-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid rgba(200, 170, 110, 0.16);
+  padding-bottom: 8px;
+}
+
+.sona-store-tab-group {
+  display: flex;
+  gap: 6px;
+}
+
+.sona-store-tab {
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(200, 170, 110, 0.18);
+  background: rgba(1, 10, 19, 0.45);
+  color: #a09b8c;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.sona-store-tab:hover {
+  color: #f0e6d2;
+  border-color: rgba(200, 170, 110, 0.35);
+}
+
+.sona-store-tab--active {
+  color: #010a13;
+  background: #c8aa6e;
+  border-color: #c8aa6e;
+}
+
+.sona-store-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sona-store-chip {
+  padding: 4px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(200, 170, 110, 0.2);
+  background: rgba(1, 10, 19, 0.45);
+  color: #a09b8c;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sona-store-chip:hover {
+  color: #f0e6d2;
+  border-color: rgba(200, 170, 110, 0.45);
+}
+
+.sona-store-chip--active {
+  background: rgba(200, 170, 110, 0.18);
+  border-color: #c8aa6e;
+  color: #f0e6d2;
+}
+
+.sona-store-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.sona-store-body::-webkit-scrollbar,
+.sona-store-logs::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sona-store-body::-webkit-scrollbar-thumb,
+.sona-store-logs::-webkit-scrollbar-thumb {
+  background: rgba(200, 170, 110, 0.25);
+  border-radius: 3px;
+}
+
+.sona-store-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 8px;
+}
+
+.sona-store-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: rgba(1, 10, 19, 0.48);
+  border: 1px solid rgba(200, 170, 110, 0.16);
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.sona-store-item:hover {
+  border-color: rgba(200, 170, 110, 0.4);
+  background: rgba(9, 20, 40, 0.55);
+}
+
+.sona-store-item--selected {
+  border-color: #c8aa6e;
+  background: rgba(200, 170, 110, 0.12);
+}
+
+.sona-store-item--readonly {
+  cursor: default;
+}
+
+.sona-store-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(120, 90, 40, 0.35);
+}
+
+.sona-store-item-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sona-store-item-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f0e6d2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sona-store-item-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #a09b8c;
+}
+
+.sona-store-price {
+  color: #0acbe6;
+  font-weight: 700;
+}
+
+.sona-store-price--orange {
+  color: #f0932b;
+}
+
+.sona-store-price--mythic {
+  color: #c56cf0;
+}
+
+.sona-store-price--discount {
+  color: #c8aa6e;
+}
+
+.sona-store-org-price {
+  color: #6b6557;
+  text-decoration: line-through;
+  margin-left: 4px;
+  font-weight: 400;
+}
+
+.sona-store-discount-badge {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(231, 76, 60, 0.22);
+  border: 1px solid rgba(231, 76, 60, 0.55);
+  color: #ff7961;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.sona-store-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(200, 170, 110, 0.16);
+  font-size: 12px;
+}
+
+.sona-store-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(1, 10, 19, 0.72);
+  border: 1px solid rgba(200, 170, 110, 0.35);
+  border-radius: 4px;
+}
+
+.sona-store-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.sona-store-progress-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.sona-store-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0acbe6, #c8aa6e);
+  transition: width 0.2s ease;
+}
+
+.sona-store-logs {
+  max-height: 110px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  font-family: 'Consolas', 'Monaco', monospace;
+}
+
+.sona-store-log-ok {
+  color: #7bed9f;
+}
+
+.sona-store-log-err {
+  color: #ff6b81;
+}
+
+.sona-store-danger-btn {
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(231, 76, 60, 0.7);
+  background: rgba(231, 76, 60, 0.22);
+  color: #ff8a80;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sona-store-danger-btn:hover {
+  background: rgba(231, 76, 60, 0.38);
+}
+
+.sona-store-danger-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sona-store-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: rgba(200, 170, 110, 0.12);
+  border: 1px solid rgba(200, 170, 110, 0.45);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+/* 后台悬浮胶囊（关闭 Sona 窗口时仍可实时查看与取消） */
+.sona-store-floating-pill {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(1, 10, 19, 0.94);
+  border: 1px solid rgba(200, 170, 110, 0.55);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  color: #f0e6d2;
+  font-size: 12px;
+  backdrop-filter: blur(8px);
+}
+
+.sona-store-floating-btn {
+  padding: 3px 9px;
+  border-radius: 12px;
+  border: 1px solid rgba(200, 170, 110, 0.35);
+  background: rgba(200, 170, 110, 0.14);
+  color: #c8aa6e;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sona-store-floating-btn--stop {
+  border-color: rgba(231, 76, 60, 0.65);
+  background: rgba(231, 76, 60, 0.22);
+  color: #ff8a80;
+}

@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { SettingCard } from '@/components/ui/SettingCard'
 import { SonaButton } from '@/components/ui/SonaButton'
 import { lcu, type RewardsGrant } from '@/lib/lcu'
+import { openClientFullPageModal } from '@/lib/client-modal'
+import { closeModal } from '@/lib/modal'
+import {
+  claimDaojuFreeChestNow,
+  getDaojuSession,
+  hasCompleteDaojuCreds,
+  refreshClientDaojuLogin,
+  refreshDaojuFreeChest,
+  subscribeDaojuSession,
+} from '@/lib/features/store-buyer'
 import { useI18n } from '@/i18n'
 import { logger } from '@/index'
 import '@/styles/SettingsPage.css'
@@ -18,7 +29,11 @@ function minSelections(grant: RewardsGrant): number {
   return grant.rewardGroup.selectionStrategyConfig?.minSelectionsAllowed ?? 1
 }
 
-export function RewardsPage() {
+export interface RewardsPageProps {
+  onOpenStoreAssistant?: () => void
+}
+
+export function RewardsPage(_props: RewardsPageProps) {
   const { t } = useI18n()
 
   const [grants, setGrants] = useState<RewardsGrant[]>([])
@@ -29,10 +44,18 @@ export function RewardsPage() {
   const [status, setStatus] = useState('')
   // grantId -> 已选中的 rewardId 列表
   const [selections, setSelections] = useState<Record<string, string[]>>({})
+  const [daojuSession, setDaojuSession] = useState(() => getDaojuSession())
+  const [claimingFreeChest, setClaimingFreeChest] = useState(false)
+  const [freeChestMsg, setFreeChestMsg] = useState('')
+
+  useEffect(() => {
+    return subscribeDaojuSession(setDaojuSession)
+  }, [])
 
   const load = useCallback(async () => {
     setLoading(true)
     setStatus('')
+    void refreshDaojuFreeChest()
     try {
       const data = await lcu.getRewardGrants(TARGET_STATUS)
       const pending = (data ?? []).filter((g) => g.info.status === TARGET_STATUS)
@@ -201,27 +224,116 @@ export function RewardsPage() {
     setClaiming(null)
   }, [totalSelected, busy, describeIncompleteGrants, claimableGrants, selections, submitPicks])
 
-  // 一键领取：每个 grant 按可选上限直接取前几个奖励提交，不做任何取舍
+  // 一键领取：每个 grant 按可选上限直接取前几个奖励提交，同时如免费宝箱有次数也顺手领掉
   const claimEverything = useCallback(async () => {
-    if (!grants.length || busy) return
+    const hasFreeChest = (daojuSession.freeChestLeft ?? 0) > 0 && hasCompleteDaojuCreds(daojuSession.creds)
+    if ((!grants.length && !hasFreeChest) || busy || claimingFreeChest) return
 
     setClaiming('all')
     setStatus('')
-    await submitPicks(grants.map((grant) => ({
-      grant,
-      ids: grant.rewardGroup.rewards.slice(0, maxSelections(grant)).map((reward) => reward.id),
-    })))
+    const extraMessages: string[] = []
+    if (hasFreeChest) {
+      try {
+        const msg = await claimDaojuFreeChestNow()
+        extraMessages.push(`${t('rewards.freeChest.title')}：${msg}`)
+      } catch (err) {
+        extraMessages.push(`${t('rewards.freeChest.title')}失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    if (grants.length > 0) {
+      await submitPicks(grants.map((grant) => ({
+        grant,
+        ids: grant.rewardGroup.rewards.slice(0, maxSelections(grant)).map((reward) => reward.id),
+      })))
+    }
+    if (extraMessages.length > 0) {
+      setStatus((prev) => (prev ? `${extraMessages.join('\n')}\n${prev}` : extraMessages.join('\n')))
+    }
     setClaiming(null)
-  }, [grants, busy, submitPicks])
+  }, [daojuSession, grants, busy, claimingFreeChest, submitPicks, t])
+
+  const handleClaimFreeChest = useCallback(async () => {
+    if (claimingFreeChest || busy) return
+    setClaimingFreeChest(true)
+    setFreeChestMsg('')
+    try {
+      const msg = await claimDaojuFreeChestNow()
+      setFreeChestMsg(`✅ ${msg}`)
+    } catch (err) {
+      setFreeChestMsg(`❌ ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setClaimingFreeChest(false)
+    }
+  }, [claimingFreeChest, busy])
+
+  const handleOpenLuckyPoro = useCallback(async () => {
+    closeModal()
+    await openClientFullPageModal('https://lol.qq.com/taskcenter/view/dailytask/new_index.html', 'default')
+  }, [])
+
+  const credsReady = hasCompleteDaojuCreds(daojuSession.creds)
+  const freeChestLeft = daojuSession.freeChestLeft ?? 0
 
   return (
     <div className="sona-settings sona-rewards">
       <h2 className="sona-settings-title">{t('rewards.title')}</h2>
 
+      <div className="sona-rewards-list" style={{ marginBottom: 14 }}>
+        <SettingCard
+          title={t('rewards.freeChest.title')}
+          description={
+            freeChestMsg
+              || (daojuSession.freeChestError ? `⚠️ ${daojuSession.freeChestError}` : '')
+              || (!credsReady
+                ? t('rewards.freeChest.descNeedCreds')
+                : freeChestLeft > 0
+                  ? t('rewards.freeChest.descReady', { count: freeChestLeft })
+                  : t('rewards.freeChest.descEmpty'))
+          }
+        >
+          {!credsReady ? (
+            <SonaButton
+              variant="secondary"
+              onClick={() => void refreshClientDaojuLogin()}
+              disabled={daojuSession.checkingFreeChest}
+            >
+              {daojuSession.checkingFreeChest ? t('rewards.freeChest.checking') : t('rewards.freeChest.openCreds')}
+            </SonaButton>
+          ) : (
+            <SonaButton
+              variant={freeChestLeft > 0 ? 'primary' : 'secondary'}
+              onClick={() => void handleClaimFreeChest()}
+              disabled={claimingFreeChest || daojuSession.checkingFreeChest || freeChestLeft <= 0}
+            >
+              {claimingFreeChest
+                ? t('rewards.freeChest.claiming')
+                : daojuSession.checkingFreeChest
+                  ? t('rewards.freeChest.checking')
+                  : t('rewards.freeChest.claim')}
+            </SonaButton>
+          )}
+        </SettingCard>
+
+        <SettingCard
+          title={t('rewards.poro.title')}
+          description={t('rewards.poro.description')}
+        >
+          <SonaButton
+            variant="secondary"
+            onClick={() => void handleOpenLuckyPoro()}
+          >
+            {t('rewards.poro.goHome')}
+          </SonaButton>
+        </SettingCard>
+      </div>
+
       <div className="sona-rewards-bar">
         <p className="sona-rewards-hint">{t('rewards.hint')}</p>
         <div className="sona-rewards-actions">
-          <SonaButton onClick={claimEverything} disabled={busy || loading || grants.length === 0}>
+          <SonaButton
+            onClick={claimEverything}
+            disabled={busy || claimingFreeChest || loading || (grants.length === 0 && (!credsReady || freeChestLeft <= 0))}
+          >
             {claiming === 'all' ? t('rewards.claiming') : t('rewards.claimEverything')}
           </SonaButton>
           <SonaButton onClick={load} disabled={loading || busy}>

@@ -130,6 +130,7 @@
 }
 
 .sona-sidebar-item-icon {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -139,8 +140,31 @@
 }
 
 .sona-sidebar-item-label {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.sona-sidebar-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #c8aa6e;
+  color: #010a13;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.sona-sidebar-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c8aa6e;
+  box-shadow: 0 0 6px rgba(200, 170, 110, 0.8);
 }
 
 /* 收缩状态下导航项居中 */
