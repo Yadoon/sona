@@ -1,0 +1,529 @@
+/* 开黑伤害对账（好友共同对局伤害查询） */
+
+.sona-squad-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 20px 24px 16px;
+  gap: 10px;
+  color: #f0e6d2;
+  overflow: hidden;
+}
+
+.sona-squad-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-right: 32px;
+}
+
+.sona-squad-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #f0e6d2;
+  letter-spacing: 0.6px;
+}
+
+.sona-squad-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sona-squad-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 5px;
+  background: rgba(1, 10, 19, 0.56);
+  border: 1px solid rgba(200, 170, 110, 0.22);
+}
+
+.sona-squad-selected-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sona-squad-label {
+  font-size: 11px;
+  color: #a09b8c;
+  white-space: nowrap;
+}
+
+.sona-squad-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  background: rgba(200, 170, 110, 0.16);
+  border: 1px solid rgba(200, 170, 110, 0.45);
+  color: #f0e6d2;
+}
+
+.sona-squad-pill--self {
+  background: rgba(0, 208, 132, 0.14);
+  border-color: rgba(0, 208, 132, 0.45);
+}
+
+.sona-squad-pill-remove {
+  border: none;
+  background: transparent;
+  color: #a09b8c;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.sona-squad-pill-remove:hover {
+  color: #ff6b81;
+}
+
+.sona-squad-chip-btn {
+  padding: 3px 9px;
+  border-radius: 3px;
+  border: 1px solid rgba(200, 170, 110, 0.25);
+  background: rgba(1, 10, 19, 0.5);
+  color: #c8aa6e;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sona-squad-chip-btn:hover:not(:disabled) {
+  border-color: rgba(200, 170, 110, 0.55);
+  color: #f0e6d2;
+}
+
+.sona-squad-chip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sona-squad-week-label {
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: rgba(9, 20, 40, 0.72);
+  border: 1px solid rgba(200, 170, 110, 0.25);
+  color: #f0e6d2;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sona-squad-chip-btn--active {
+  background: rgba(200, 170, 110, 0.22);
+  border-color: #c8aa6e;
+  color: #f0e6d2;
+}
+
+.sona-squad-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(200, 170, 110, 0.18);
+}
+
+.sona-squad-picker-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.sona-squad-presets-row,
+.sona-squad-group-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sona-squad-friends-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.sona-squad-friend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(200, 170, 110, 0.14);
+  background: rgba(9, 20, 40, 0.55);
+  color: #d8d0be;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sona-squad-friend-item:hover {
+  border-color: rgba(200, 170, 110, 0.45);
+  background: rgba(30, 35, 40, 0.8);
+}
+
+.sona-squad-friend-item--selected {
+  border-color: #c8aa6e;
+  background: rgba(200, 170, 110, 0.18);
+  color: #f0e6d2;
+}
+
+.sona-squad-friend-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(200, 170, 110, 0.35);
+  flex-shrink: 0;
+}
+
+.sona-squad-friend-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #5c5b57;
+}
+
+.sona-squad-friend-dot--online {
+  background: #00d084;
+}
+
+.sona-squad-friend-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sona-squad-lobby-tag {
+  font-size: 10px;
+  color: #00d084;
+  flex-shrink: 0;
+}
+
+.sona-squad-recent-tag {
+  font-size: 10px;
+  color: #c8aa6e;
+  flex-shrink: 0;
+}
+
+.sona-squad-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(200, 170, 110, 0.14);
+}
+
+.sona-squad-control-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sona-squad-count-input {
+  width: 58px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(200, 170, 110, 0.3);
+  background: rgba(1, 10, 19, 0.78);
+  color: #f0e6d2;
+  font-size: 12px;
+  text-align: center;
+}
+
+.sona-squad-select {
+  padding: 4px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(200, 170, 110, 0.3);
+  background: rgba(1, 10, 19, 0.85);
+  color: #f0e6d2;
+  font-size: 12px;
+  max-width: 170px;
+}
+
+.sona-squad-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #c8bfa8;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sona-squad-status {
+  font-size: 12px;
+  color: #c8aa6e;
+  padding: 4px 2px;
+}
+
+.sona-squad-error {
+  font-size: 12px;
+  color: #ff6b81;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: rgba(255, 107, 129, 0.1);
+  border: 1px solid rgba(255, 107, 129, 0.3);
+}
+
+.sona-squad-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.sona-squad-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.sona-squad-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #c8aa6e;
+}
+
+.sona-squad-summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  background: rgba(1, 10, 19, 0.5);
+  border: 1px solid rgba(200, 170, 110, 0.18);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.sona-squad-summary-table th,
+.sona-squad-summary-table td {
+  padding: 7px 8px;
+  text-align: left;
+  border-bottom: 1px solid rgba(200, 170, 110, 0.1);
+}
+
+.sona-squad-summary-table th {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a09b8c;
+  background: rgba(9, 20, 40, 0.65);
+}
+
+.sona-squad-summary-table tr:last-child td {
+  border-bottom: none;
+}
+
+.sona-squad-dmg-main {
+  font-weight: 700;
+  color: #f0e6d2;
+}
+
+.sona-squad-dmg-sub {
+  font-size: 11px;
+  color: #a09b8c;
+}
+
+.sona-squad-badge-top {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  background: rgba(200, 170, 110, 0.22);
+  color: #f0d78c;
+  border: 1px solid rgba(200, 170, 110, 0.45);
+}
+
+.sona-squad-badge-sheep {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  background: rgba(255, 107, 129, 0.16);
+  color: #ff94a4;
+  border: 1px solid rgba(255, 107, 129, 0.4);
+}
+
+.sona-squad-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sona-squad-match-card {
+  padding: 9px 12px;
+  border-radius: 5px;
+  background: rgba(1, 10, 19, 0.56);
+  border: 1px solid rgba(200, 170, 110, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sona-squad-match-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #a09b8c;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(200, 170, 110, 0.12);
+}
+
+.sona-squad-match-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sona-squad-result-win {
+  color: #5bc0de;
+  font-weight: 700;
+}
+
+.sona-squad-result-loss {
+  color: #ff6b81;
+  font-weight: 700;
+}
+
+.sona-squad-result-civil {
+  color: #f0d78c;
+  font-weight: 700;
+}
+
+.sona-squad-match-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sona-squad-match-row {
+  display: grid;
+  grid-template-columns: 185px 72px 1fr 120px 64px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.sona-squad-match-player {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.sona-squad-champ-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(200, 170, 110, 0.45);
+  flex-shrink: 0;
+}
+
+.sona-squad-player-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sona-squad-player-name {
+  font-size: 12px;
+  color: #f0e6d2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sona-squad-champ-name {
+  font-size: 10px;
+  color: #a09b8c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sona-squad-bar-track {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.sona-squad-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #785a28 0%, #c8aa6e 100%);
+  transition: width 0.2s ease;
+}
+
+.sona-squad-bar-fill--top {
+  background: linear-gradient(90deg, #c89b3c 0%, #f0e6d2 100%);
+}
+
+.sona-squad-bar-fill--sheep {
+  background: linear-gradient(90deg, #8c2d3c 0%, #ff6b81 100%);
+}
+
+.sona-squad-dmg-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sona-squad-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 40px 20px;
+  color: #a09b8c;
+  font-size: 12px;
+  border: 1px dashed rgba(200, 170, 110, 0.2);
+  border-radius: 5px;
+}
+
+.sona-squad-mini-btn {
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(200, 170, 110, 0.25);
+  background: transparent;
+  color: #c8aa6e;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sona-squad-mini-btn:hover {
+  background: rgba(200, 170, 110, 0.14);
+  color: #f0e6d2;
+}

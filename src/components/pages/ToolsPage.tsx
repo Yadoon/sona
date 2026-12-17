@@ -9,7 +9,6 @@ import { searchChampions, getChampionById, getPlayableQueues, type ChampionInfo 
 import { lcu } from '@/lib/lcu'
 import { logger } from '@/index'
 import { store } from '@/lib/store'
-import { getBuyerState, isBuyerRunning, subscribeBuyerState } from '@/lib/features/store-buyer'
 import { useI18n } from '@/i18n'
 import '@/styles/SettingsPage.css'
 
@@ -134,17 +133,8 @@ function ChampionPriorityCards({
   )
 }
 
-export interface ToolsPageProps {
-  onOpenStoreAssistant?: () => void
-}
-
-export function ToolsPage({ onOpenStoreAssistant }: ToolsPageProps) {
+export function ToolsPage() {
   const { t } = useI18n()
-  const [buyerState, setBuyerState] = useState(() => getBuyerState())
-
-  useEffect(() => {
-    return subscribeBuyerState(setBuyerState)
-  }, [])
   const [autoAccept, setAutoAccept] = useState(store.get('autoAcceptMatch'))
   const [allowDeclineAfterAccept, setAllowDeclineAfterAccept] = useState(store.get('allowDeclineAfterAccept'))
   // 延迟值在 UI 里用字符串存，避免"删到空 → 变 NaN"、"输到一半"等中间态被推回 store
@@ -449,24 +439,6 @@ export function ToolsPage({ onOpenStoreAssistant }: ToolsPageProps) {
         puuid={matchModalPuuid}
         playerName={matchModalName}
       />
-
-      {onOpenStoreAssistant && (
-        <SettingGroup title={t('tools.group.store')}>
-          <SettingCard
-            title={t('tools.storeAssistant.title')}
-            description={t('tools.storeAssistant.description')}
-          >
-            <SonaButton variant="primary" onClick={onOpenStoreAssistant}>
-              {isBuyerRunning()
-                ? t('tools.storeAssistant.running', {
-                    completed: buyerState.completed,
-                    total: buyerState.total,
-                  })
-                : t('tools.storeAssistant.open')}
-            </SonaButton>
-          </SettingCard>
-        </SettingGroup>
-      )}
 
       <SettingGroup title={t('tools.group.match')}>
         <SettingCard
