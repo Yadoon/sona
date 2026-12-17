@@ -166,8 +166,8 @@ function penguBuild(): Plugin {
         ' * @name Sona',
         ` * @version ${pkg.version}`,
         ' * @description 基于 Pengu Loader 的全服可用英雄联盟客户端增强插件',
-        ' * @author WJZ_P',
-        ' * @link https://github.com/WJZ-P/sona',
+        ' * @author WJZ_P & Yadoon',
+        ' * @link https://github.com/Yadoon/sona',
         ' */',
         '',
       ].join('\n')

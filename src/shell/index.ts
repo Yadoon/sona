@@ -26,12 +26,12 @@ declare const __PLUGIN_VERSION__: string
 declare function __sonaLoadBundledCore(): SonaCoreModule
 
 const BUNDLED_VERSION = __PLUGIN_VERSION__
-const CDN_BASE = 'https://cdn.jsdelivr.net/gh/WJZ-P/sona'
+const CDN_BASE = 'https://cdn.jsdelivr.net/gh/Yadoon/sona'
 /**
  * 首选：先通过 GitHub API 拿到最新 Release 的 tag，再拉该 tag 下的清单。
  * 每个版本都是新的 URL，不会被 jsDelivr 的缓存影响。
  */
-const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/WJZ-P/sona/releases/latest'
+const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/Yadoon/sona/releases/latest'
 const getTagManifestUrl = (tag: string) => `${CDN_BASE}@${tag}/core-manifest.json`
 /**
  * 兜底：main 分支上的清单。jsDelivr 会缓存「main 指向哪个提交」（最多约 12 小时，purge 刷不掉），

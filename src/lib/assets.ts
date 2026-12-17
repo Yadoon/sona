@@ -134,7 +134,7 @@ let championBalanceMeta: ChampionBalanceMeta & { loadedFrom?: 'bundled' | 'cdn' 
  * GitHub Action（update-balance.yml）解析 Wiki 后提交到 main 的同一份 JSON，经 jsDelivr 分发。
  * jsDelivr 边缘缓存 12 小时，Action 推送后会主动 purge。
  */
-const CHAMPION_BALANCE_CDN_URL = 'https://cdn.jsdelivr.net/gh/WJZ-P/sona@main/src/data/champion-balance.json'
+const CHAMPION_BALANCE_CDN_URL = 'https://cdn.jsdelivr.net/gh/Yadoon/sona@main/src/data/champion-balance.json'
 const CHAMPION_BALANCE_CDN_TIMEOUT_MS = 10_000
 
 let initialized = false
