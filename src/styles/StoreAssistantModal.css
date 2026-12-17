@@ -1,6 +1,7 @@
 /* Sona Store Assistant Modal & Floating Progress Pill */
 
 .sona-store-modal {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -12,10 +13,11 @@
 
 .sona-store-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-right: 28px;
+  gap: 10px 12px;
+  padding-right: 32px;
 }
 
 .sona-store-title {

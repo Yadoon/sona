@@ -55,7 +55,7 @@ function formatDiscountLabel(percent: number): string {
   return Number.isInteger(fold) ? `${fold}折` : `${fold.toFixed(1)}折`
 }
 
-export function StoreAssistantModal({ open, onClose }: StoreAssistantModalProps) {
+function StoreAssistantPanel({ active }: { active: boolean }) {
   const [tab, setTab] = useState<StoreTab>('blue')
   const [categoryFilter, setCategoryFilter] = useState<'all' | DaojuItemCategory>('all')
   const [priceFilter, setPriceFilter] = useState<number | 'all'>('all')
@@ -75,6 +75,7 @@ export function StoreAssistantModal({ open, onClose }: StoreAssistantModalProps)
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [confirmPending, setConfirmPending] = useState(false)
+  const [rescanOnCredsTried, setRescanOnCredsTried] = useState(false)
 
   useEffect(() => {
     const unsubSession = subscribeDaojuSession(setSession)
@@ -126,11 +127,20 @@ export function StoreAssistantModal({ open, onClose }: StoreAssistantModalProps)
     }
   }
 
+  const credsReady = hasCompleteDaojuCreds(session.creds)
+
   useEffect(() => {
-    if (open && !scanResult && !scanning) {
+    if (active && !scanResult && !scanning) {
       void runScan(false)
     }
-  }, [open, scanResult, scanning, runScan])
+  }, [active, scanResult, scanning, runScan])
+
+  useEffect(() => {
+    if (active && credsReady && scanResult && scanResult.dqWallet == null && !scanning && !rescanOnCredsTried) {
+      setRescanOnCredsTried(true)
+      void runScan(false)
+    }
+  }, [active, credsReady, scanResult, scanning, rescanOnCredsTried, runScan])
 
   const handleParseAndVerifyCreds = async () => {
     const parsed = parseDaojuCredentialsFromInput(credInput)
@@ -281,15 +291,13 @@ export function StoreAssistantModal({ open, onClose }: StoreAssistantModalProps)
     }
   }
 
-  const credsReady = hasCompleteDaojuCreds(session.creds)
   const running = isBuyerRunning()
   const showProgressBox = running || buyer.logs.length > 0 || Boolean(buyer.errorMessage)
   const progressPct = buyer.total > 0 ? Math.round((buyer.completed / buyer.total) * 100) : 0
 
   return (
-    <Modal open={open} onClose={onClose} width={860} height={600}>
-      <div className="sona-store-modal">
-        <div className="sona-store-header">
+    <div className="sona-store-modal">
+      <div className="sona-store-header">
           <h3 className="sona-store-title">国服商城扫货与折扣助手</h3>
           <div className="sona-store-wallets">
             {scanResult && (
@@ -617,6 +625,19 @@ export function StoreAssistantModal({ open, onClose }: StoreAssistantModalProps)
           )}
         </div>
       </div>
+  )
+}
+
+/** 独立侧边栏页面形态的商城助手 */
+export function StoreAssistantPage() {
+  return <StoreAssistantPanel active />
+}
+
+/** 独立弹窗形态的商城助手（保留兼容） */
+export function StoreAssistantModal({ open, onClose }: StoreAssistantModalProps) {
+  return (
+    <Modal open={open} onClose={onClose} width={860} height={600}>
+      <StoreAssistantPanel active={open} />
     </Modal>
   )
 }

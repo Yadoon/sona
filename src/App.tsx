@@ -12,8 +12,8 @@ import { RewardsPage } from '@/components/pages/RewardsPage'
 import { AnnualReportPage } from '@/components/pages/AnnualReportPage'
 import { DebugPage } from '@/components/pages/DebugPage'
 import { UpdatePage } from '@/components/pages/UpdatePage'
-import { HomeIcon, GamepadIcon, PaletteIcon, SettingsIcon, InfoIcon, BugIcon, ZapIcon, GiftIcon, TrophyIcon } from '@/components/ui/icons'
-import { StoreAssistantModal } from '@/components/ui/StoreAssistantModal'
+import { HomeIcon, GamepadIcon, PaletteIcon, SettingsIcon, InfoIcon, BugIcon, ZapIcon, GiftIcon, TrophyIcon, StoreIcon } from '@/components/ui/icons'
+import { StoreAssistantPage } from '@/components/ui/StoreAssistantModal'
 import { StoreBuyerFloatingPill } from '@/components/ui/StoreBuyerFloatingPill'
 import { onModalVisibilityChange, isModalVisible, openModal, closeModal } from '@/lib/modal'
 import { lcu, type RewardsGrant } from '@/lib/lcu'
@@ -28,6 +28,7 @@ const baseSidebarItemConfigs: Array<Omit<SidebarItem, 'label'> & { labelKey: Tra
   { id: 'annual', icon: <TrophyIcon />, labelKey: 'nav.annual' },
   { id: 'tools', icon: <GamepadIcon />, labelKey: 'nav.tools' },
   { id: 'rewards', icon: <GiftIcon />, labelKey: 'nav.rewards' },
+  { id: 'store', icon: <StoreIcon />, labelKey: 'nav.store' },
   { id: 'beautify', icon: <PaletteIcon />, labelKey: 'nav.beautify' },
   { id: 'settings', icon: <SettingsIcon />, labelKey: 'nav.settings' },
   { id: 'about', icon: <InfoIcon />, labelKey: 'nav.about' },
@@ -59,6 +60,8 @@ function PageContent({
       return <ToolsPage onOpenStoreAssistant={onOpenStoreAssistant} />
     case 'rewards':
       return <RewardsPage onOpenStoreAssistant={onOpenStoreAssistant} />
+    case 'store':
+      return <StoreAssistantPage />
     case 'beautify':
       return <BeautifyPage />
     case 'settings':
@@ -79,7 +82,6 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(store.get('sidebarCollapsed'))
   const [devMode, setDevMode] = useState(store.get('developerMode'))
   const [updateState, setUpdateState] = useState<UpdateState>(() => getUpdateState())
-  const [storeAssistantOpen, setStoreAssistantOpen] = useState(false)
   const [pendingGrantsCount, setPendingGrantsCount] = useState(0)
   const [freeChestLeft, setFreeChestLeft] = useState(() => getDaojuSession().freeChestLeft ?? 0)
 
@@ -210,21 +212,16 @@ export function App() {
           <div className="sona-content">
             <PageContent
               pageId={activePageId}
-              onOpenStoreAssistant={() => setStoreAssistantOpen(true)}
+              onOpenStoreAssistant={() => setActivePageId('store')}
             />
           </div>
         </div>
       </Modal>
-      <StoreAssistantModal
-        open={storeAssistantOpen}
-        onClose={() => setStoreAssistantOpen(false)}
-      />
       <StoreBuyerFloatingPill
-        hidden={storeAssistantOpen}
+        hidden={visible && activePageId === 'store'}
         onOpenDetails={() => {
           openModal()
-          setActivePageId('tools')
-          setStoreAssistantOpen(true)
+          setActivePageId('store')
         }}
       />
     </>

@@ -441,7 +441,7 @@ function queryRpcsPlayerBasicInfo(timeoutMs = 1800): Promise<{ acc_type?: string
       const payload = ev.data as { type?: string; messageType?: string; sequence?: string; data?: Record<string, unknown> } | null
       if (
         payload?.type === 'RpcsWindowMessenger' &&
-        payload?.messageType === 'response' &&
+        (payload?.messageType === 'rpcs-response' || payload?.messageType === 'response') &&
         payload?.sequence === seq
       ) {
         if (settled) return
@@ -481,7 +481,7 @@ export function triggerClientLoginRefresh(forceReload = false): Promise<boolean>
       const payload = ev.data as { type?: string; messageType?: string; sequence?: string; data?: { ok?: unknown } } | null
       if (
         payload?.type === 'RpcsWindowMessenger' &&
-        payload?.messageType === 'response' &&
+        (payload?.messageType === 'rpcs-response' || payload?.messageType === 'response') &&
         payload?.sequence === seq
       ) {
         if (settled) return
