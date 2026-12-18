@@ -181,6 +181,9 @@ function penguBuild(): Plugin {
       ].join('\n')
       fs.writeFileSync(path.join(outDir, 'index.js'), banner + bundledCore + shell)
 
+      // Release builds only need dist and must not modify a Loader directory.
+      if (process.env.SONA_CI_BUILD === '1') return
+
       // Copy build output to plugins directory (skip if it's the project root)
       const projectRoot = path.resolve(__dirname)
       if (path.resolve(PLUGINS_DIR) === projectRoot) {

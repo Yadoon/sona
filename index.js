@@ -361,6 +361,20 @@ ${_ instanceof Error?_.message:String(_)}`)}},children:"拉起 ranked 面板"})]
 \r
 ---\r
 \r
+## Yadoon 分支未发布变更\r
+\r
+### 新增\r
+\r
+- 商城助手支持精粹商品扫描、分类筛选、折扣查看和后台批量购买，提供进度与停止入口。\r
+- 开黑对账支持多人成员交集、按局数或自然周查询伤害统计，并查看逐场详情。\r
+- 领取页支持商城免费福利宝箱，增加好运魄罗活动入口和待领取提醒。\r
+\r
+### 改进\r
+\r
+- 无已保存配置时尝试应用推荐符文与召唤师技能，调整自动装备集的排序与内容。\r
+- 海克斯大乱斗装备数据缺失时尝试使用 OP.GG 数据。\r
+- 分支发布流程支持 \`vX.Y.Z-yadoon.N\` 标签并自动生成安装包。\r
+\r
 ## [1.15.2] - 2026-12-14\r
 \r
 ### 🐛 Bug 修复\r
@@ -871,7 +885,7 @@ var CDN_BASE = "https://cdn.jsdelivr.net/gh/Yadoon/sona";
 var GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Yadoon/sona/releases/latest";
 var getTagManifestUrl = (tag) => `${CDN_BASE}@${tag}/core-manifest.json`;
 var MAIN_MANIFEST_URL = `${CDN_BASE}@main/core-manifest.json`;
-var getCoreUrl = (version) => `${CDN_BASE}@v${version}/core.js`;
+var getCoreUrl = (ref) => `${CDN_BASE}@${ref}/core.js`;
 var SAVED_CORE_KEY = "sona-shell:core";
 var BOOT_KEY = "sona-shell:boot";
 var BLOCKED_KEY = "sona-shell:blocked";
@@ -941,7 +955,7 @@ function getBlockedVersions() {
 async function checkForCoreUpdate() {
   if (!isDynamicUpdateEnabled()) return "disabled";
   try {
-    const manifest = await fetchManifest();
+    const { manifest, ref } = await fetchManifest();
     DataStore.remove(MANUAL_UPDATE_REQUIRED_STORE_KEY);
     const saved = readSavedCore();
     const newestLocal = saved && compareVersion(saved.version, runningVersion) > 0 ? saved.version : runningVersion;
@@ -965,7 +979,7 @@ async function checkForCoreUpdate() {
       return "shell-too-old";
     }
     console.info("%s 发现新版本 v%s，开始下载", LOG_PREFIX, manifest.version);
-    const code = await fetchWithTimeout(getCoreUrl(manifest.version), {}, CORE_DOWNLOAD_TIMEOUT_MS).then((resp) => {
+    const code = await fetchWithTimeout(getCoreUrl(ref), {}, CORE_DOWNLOAD_TIMEOUT_MS).then((resp) => {
       if (!resp.ok) throw new Error(`下载 core.js 失败：HTTP ${resp.status}`);
       return resp.text();
     });
@@ -988,16 +1002,16 @@ async function fetchManifest() {
   try {
     const tag = await fetchLatestReleaseTag();
     const manifest = await fetchManifestFrom(getTagManifestUrl(tag));
-    if (compareVersion(manifest.version, tag) !== 0) {
+    if (compareVersion(manifest.version, tag.replace(/-yadoon\.\d+$/, "")) !== 0) {
       throw new Error(`${tag} 下的清单版本是 ${manifest.version}，与 tag 不一致`);
     }
     lastManifestSource = "github-release";
-    return manifest;
+    return { manifest, ref: tag };
   } catch (error) {
     console.warn("%s 通过 GitHub Release 获取最新版本失败，改用 main 分支清单:", LOG_PREFIX, error);
     const manifest = await fetchManifestFrom(MAIN_MANIFEST_URL);
     lastManifestSource = "jsdelivr-main";
-    return manifest;
+    return { manifest, ref: "main" };
   }
 }
 async function fetchLatestReleaseTag() {
@@ -1009,7 +1023,7 @@ async function fetchLatestReleaseTag() {
   if (!resp.ok) throw new Error(`GitHub API HTTP ${resp.status}`);
   const release = await resp.json();
   const tag = typeof release.tag_name === "string" ? release.tag_name : "";
-  if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error(`无法识别的 tag：${tag || "(空)"}`);
+  if (!/^v\d+\.\d+\.\d+(?:-yadoon\.[1-9]\d*)?$/.test(tag)) throw new Error(`无法识别的 tag：${tag || "(空)"}`);
   return tag;
 }
 async function fetchManifestFrom(url) {

@@ -38,7 +38,7 @@ const getTagManifestUrl = (tag: string) => `${CDN_BASE}@${tag}/core-manifest.jso
  * 两次发版间隔较短时可能拿到旧版本，所以只在 GitHub API 不可用时使用。
  */
 const MAIN_MANIFEST_URL = `${CDN_BASE}@main/core-manifest.json`
-const getCoreUrl = (version: string) => `${CDN_BASE}@v${version}/core.js`
+const getCoreUrl = (ref: string) => `${CDN_BASE}@${ref}/core.js`
 
 const SAVED_CORE_KEY = 'sona-shell:core'
 const BOOT_KEY = 'sona-shell:boot'
@@ -217,7 +217,7 @@ async function checkForCoreUpdate(): Promise<UpdateCheckResult> {
   if (!isDynamicUpdateEnabled()) return 'disabled'
 
   try {
-    const manifest = await fetchManifest()
+    const { manifest, ref } = await fetchManifest()
     DataStore.remove(MANUAL_UPDATE_REQUIRED_STORE_KEY)
     const saved = readSavedCore()
     const newestLocal = saved && compareVersion(saved.version, runningVersion) > 0 ? saved.version : runningVersion
@@ -243,7 +243,7 @@ async function checkForCoreUpdate(): Promise<UpdateCheckResult> {
     }
 
     console.info('%s 发现新版本 v%s，开始下载', LOG_PREFIX, manifest.version)
-    const code = await fetchWithTimeout(getCoreUrl(manifest.version), {}, CORE_DOWNLOAD_TIMEOUT_MS)
+    const code = await fetchWithTimeout(getCoreUrl(ref), {}, CORE_DOWNLOAD_TIMEOUT_MS)
       .then((resp) => {
         if (!resp.ok) throw new Error(`下载 core.js 失败：HTTP ${resp.status}`)
         return resp.text()
@@ -268,21 +268,21 @@ async function checkForCoreUpdate(): Promise<UpdateCheckResult> {
   }
 }
 
-async function fetchManifest(): Promise<CoreManifest> {
+async function fetchManifest(): Promise<{ manifest: CoreManifest; ref: string }> {
   try {
     const tag = await fetchLatestReleaseTag()
     const manifest = await fetchManifestFrom(getTagManifestUrl(tag))
-    if (compareVersion(manifest.version, tag) !== 0) {
+    if (compareVersion(manifest.version, tag.replace(/-yadoon\.\d+$/, '')) !== 0) {
       throw new Error(`${tag} 下的清单版本是 ${manifest.version}，与 tag 不一致`)
     }
     lastManifestSource = 'github-release'
-    return manifest
+    return { manifest, ref: tag }
   } catch (error) {
     // GitHub API 在部分网络环境下不稳定，或者匿名请求超出频率限制（每小时 60 次）
     console.warn('%s 通过 GitHub Release 获取最新版本失败，改用 main 分支清单:', LOG_PREFIX, error)
     const manifest = await fetchManifestFrom(MAIN_MANIFEST_URL)
     lastManifestSource = 'jsdelivr-main'
-    return manifest
+    return { manifest, ref: 'main' }
   }
 }
 
@@ -296,7 +296,7 @@ async function fetchLatestReleaseTag(): Promise<string> {
 
   const release = await resp.json() as { tag_name?: unknown }
   const tag = typeof release.tag_name === 'string' ? release.tag_name : ''
-  if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error(`无法识别的 tag：${tag || '(空)'}`)
+  if (!/^v\d+\.\d+\.\d+(?:-yadoon\.[1-9]\d*)?$/.test(tag)) throw new Error(`无法识别的 tag：${tag || '(空)'}`)
   return tag
 }
 
