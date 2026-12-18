@@ -40,6 +40,9 @@ import type {
   GameQueue,
   ChampSelectSummoner,
   RewardsGrant,
+  PlayerLootItem,
+  LootRecipe,
+  LootCraftResult,
 } from '@/types/lcu'
 import { SGP_SERVERS, TENCENT_MATCH_HISTORY_INTEROP } from '@/types/sgp'
 import type { SgpEntitlementsToken, SgpGameSummaryLol, SgpMatchHistoryLol, SgpParticipantLol, SgpPerks, SgpTeam } from '@/types/sgp'
@@ -49,6 +52,7 @@ import { store } from '@/lib/store'
 // Re-export types for convenience
 export type { SummonerInfo, LobbyConfig, Lobby, GameflowPhase, GameflowSession, LCUEventMessage, ChatConversation, ChatMessage, ChatMe, Availability, SendChatMessageBody, ReadyCheck, ChampSelectSession, ChampSelectPlayerDetail, MatchHistoryResponse, MatchDetail, ChatFriend, SpectatorLaunchPayload, ChampSelectSummoner, RewardsGrant }
 export type { RewardItem, RewardGroup, RewardGrantInfo, RewardSelectionStrategyConfig } from '@/types/lcu'
+export type { PlayerLootItem, LootRecipe, LootCraftResult } from '@/types/lcu'
 export type { SgpEntitlementsToken, SgpMatchHistoryLol } from '@/types/sgp'
 export { SGP_SERVERS, TENCENT_MATCH_HISTORY_INTEROP, TENCENT_SERVER_NAMES, queueIdToTag } from '@/types/sgp'
 
@@ -1123,6 +1127,48 @@ class LCUManager {
    */
   viewRewardGrants(grantIds: string[]): Promise<unknown> {
     return patch('/lol-rewards/v1/grants/view', grantIds)
+  }
+
+  // ==================== 战利品 Loot ====================
+
+  /** 获取玩家全部战利品条目 — GET /lol-loot/v1/player-loot */
+  getPlayerLoot(): Promise<PlayerLootItem[]> {
+    return get<PlayerLootItem[]>('/lol-loot/v1/player-loot')
+  }
+
+  /**
+   * 获取战利品货币余额（如蓝色精粹 lol_blue_essence）
+   * 走 /lol-inventory/v1/wallet，与道聚城扫货使用同一口径
+   */
+  getLootWallet(): Promise<Record<string, number>> {
+    return get<Record<string, number>>(
+      `/lol-inventory/v1/wallet?currencyTypes=${encodeURIComponent('["lol_blue_essence"]')}`,
+    )
+  }
+
+  /** 查询某个战利品可执行的全部配方 — GET /lol-loot/v1/recipes/initial-item/{lootId} */
+  getLootRecipes(lootId: string): Promise<LootRecipe[]> {
+    return get<LootRecipe[]>(`/lol-loot/v1/recipes/initial-item/${encodeURIComponent(lootId)}`)
+  }
+
+  /** 获取指定类型的已拥有物品列表 — GET /lol-inventory/v2/inventory/{inventoryType} */
+  getInventoryItems(inventoryType: string): Promise<Array<{ itemId?: number; uuid?: string }>> {
+    return get<Array<{ itemId?: number; uuid?: string }>>(
+      `/lol-inventory/v2/inventory/${encodeURIComponent(inventoryType)}`,
+    )
+  }
+
+  /**
+   * 执行战利品配方（合成 / 分解）
+   * @param recipeName 配方名，如 CHAMPION_RENTAL_disenchant
+   * @param lootIds    消耗的 lootId 列表
+   * @param repeat     重复次数，默认 1；分解同类碎片时可用 count 一次完成
+   */
+  craftLootRecipe(recipeName: string, lootIds: string[], repeat = 1): Promise<LootCraftResult> {
+    return post<LootCraftResult>(
+      `/lol-loot/v1/recipes/${encodeURIComponent(recipeName)}/craft?repeat=${repeat}`,
+      lootIds,
+    )
   }
 
   // ==================== SGP Token ====================

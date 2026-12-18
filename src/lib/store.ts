@@ -232,6 +232,10 @@ export interface SonaConfig {
   quickLobbyMode: boolean
   /** 快速大厅模式的目标队列 ID */
   quickLobbyQueueId: number
+  /** 战利品碎片处理阈值：分解价格 ≤ 此值的英雄碎片/永久英雄合成，高于的分解 */
+  lootRecombineThreshold: number
+  /** 皮肤碎片合成阈值：商店价格 ≤ 此值的皮肤碎片/永久皮肤参与 3 合 1，高于的保留 */
+  skinRecombineThreshold: number
 }
 
 
@@ -331,6 +335,8 @@ const DEFAULT_CONFIG: SonaConfig = {
   autoReturnMode: 'queue',
   quickLobbyMode: false,
   quickLobbyQueueId: 430,
+  lootRecombineThreshold: 270,
+  skinRecombineThreshold: 4500,
 }
 
 

@@ -9,10 +9,11 @@ import { BeautifyPage } from '@/components/pages/BeautifyPage'
 import { SettingsPage } from '@/components/pages/SettingsPage'
 import { AboutPage } from '@/components/pages/AboutPage'
 import { RewardsPage } from '@/components/pages/RewardsPage'
+import { LootCraftPage } from '@/components/pages/LootCraftPage'
 import { AnnualReportPage } from '@/components/pages/AnnualReportPage'
 import { DebugPage } from '@/components/pages/DebugPage'
 import { UpdatePage } from '@/components/pages/UpdatePage'
-import { HomeIcon, GamepadIcon, PaletteIcon, SettingsIcon, InfoIcon, BugIcon, ZapIcon, GiftIcon, TrophyIcon, StoreIcon, UsersIcon } from '@/components/ui/icons'
+import { HomeIcon, GamepadIcon, PaletteIcon, SettingsIcon, InfoIcon, BugIcon, ZapIcon, GiftIcon, TrophyIcon, StoreIcon, UsersIcon, LootIcon } from '@/components/ui/icons'
 import { StoreAssistantPage } from '@/components/ui/StoreAssistantModal'
 import { SquadDamagePage } from '@/components/pages/SquadDamagePage'
 import { StoreBuyerFloatingPill } from '@/components/ui/StoreBuyerFloatingPill'
@@ -29,6 +30,7 @@ const baseSidebarItemConfigs: Array<Omit<SidebarItem, 'label'> & { labelKey: Tra
   { id: 'annual', icon: <TrophyIcon />, labelKey: 'nav.annual' },
   { id: 'tools', icon: <GamepadIcon />, labelKey: 'nav.tools' },
   { id: 'rewards', icon: <GiftIcon />, labelKey: 'nav.rewards' },
+  { id: 'loot', icon: <LootIcon />, labelKey: 'nav.loot' },
   { id: 'store', icon: <StoreIcon />, labelKey: 'nav.store' },
   { id: 'squad', icon: <UsersIcon />, labelKey: 'nav.squad' },
   { id: 'beautify', icon: <PaletteIcon />, labelKey: 'nav.beautify' },
@@ -62,6 +64,8 @@ function PageContent({
       return <ToolsPage />
     case 'rewards':
       return <RewardsPage onOpenStoreAssistant={onOpenStoreAssistant} />
+    case 'loot':
+      return <LootCraftPage />
     case 'store':
       return <StoreAssistantPage />
     case 'squad':

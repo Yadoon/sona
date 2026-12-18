@@ -1238,3 +1238,65 @@ export interface RewardsGrant {
   info: RewardGrantInfo
   rewardGroup: RewardGroup
 }
+
+// ==================== 战利品 Loot ====================
+
+/** 战利品条目 — GET /lol-loot/v1/player-loot */
+export interface PlayerLootItem {
+  lootId: string
+  lootName: string
+  /** 持有数量 */
+  count: number
+  /** 条目类型：CHAMPION_RENTAL=英雄碎片, CHAMPION=永久英雄, CURRENCY=货币 等 */
+  type: string
+  /** 分解价值（蓝色精粹） */
+  disenchantValue: number
+  /** 分解得到物品的 lootName，如 CURRENCY_champion */
+  disenchantLootName?: string
+  /** 升级所需精粹名称，如 CURRENCY_champion */
+  upgradeEssenceName?: string
+  /** 升级所需精粹数量 */
+  upgradeEssenceValue?: number
+  /** 可升级到的永久英雄 lootName */
+  upgradeLootName?: string
+  /** 商店价格（英雄原始价格） */
+  value?: number
+  /** 本地化名称 / 描述 */
+  localizedName?: string
+  localizedDescription?: string
+  itemDesc?: string
+  /** 是否租赁（碎片为 true） */
+  isRental?: boolean
+  /** 图标路径 */
+  tilePath?: string
+  splashPath?: string
+  imagePath?: string
+  /** 可否兑换状态 */
+  redeemableStatus?: string
+  storeItemId?: number
+  [key: string]: unknown
+}
+
+/** 战利品配方 — GET /lol-loot/v1/recipes/initial-item/{lootId} */
+export interface LootRecipe {
+  recipeName: string
+  type?: string
+  description?: string
+  contextMenuText?: string
+  slots?: Array<{
+    lootIds: string[]
+    quantity: number
+    slotNumber: number
+    tags?: string
+  }>
+  outputs?: Array<{ lootName: string; quantity: number }>
+  [key: string]: unknown
+}
+
+/** 战利品合成/分解返回结果 */
+export interface LootCraftResult {
+  added?: Array<{ deltaCount: number; playerLoot: PlayerLootItem }>
+  removed?: Array<{ deltaCount: number; playerLoot: PlayerLootItem }>
+  redeemed?: Array<{ deltaCount: number; playerLoot: PlayerLootItem }>
+  [key: string]: unknown
+}
