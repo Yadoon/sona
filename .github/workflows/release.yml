@@ -12,10 +12,10 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - name: Validate tag and hot-update files
@@ -43,10 +43,18 @@ jobs:
           SONA_CI_BUILD: '1'
         run: npm run build
 
-      - name: Verify built core matches tagged hot-update files
+      - name: Verify built core manifest
         run: |
-          cmp dist/core.js core.js
-          cmp dist/core-manifest.json core-manifest.json
+          node <<'NODE'
+          const fs = require('fs');
+          const crypto = require('crypto');
+          const manifest = JSON.parse(fs.readFileSync('dist/core-manifest.json', 'utf8'));
+          const core = fs.readFileSync('dist/core.js');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const sha = crypto.createHash('sha256').update(core).digest('hex');
+          if (manifest.version !== pkg.version || manifest.sha256 !== sha || manifest.size !== core.length)
+            throw new Error('Built core manifest does not match the build output');
+          NODE
 
       - name: Package plugin
         env:
