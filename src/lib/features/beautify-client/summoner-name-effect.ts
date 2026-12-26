@@ -3,7 +3,8 @@ import { deobfuscateChampSelectPuuid } from '@/lib/champ-select-puuid'
 import { injector } from '@/lib/InjectorManager'
 import { lcu, LcuEventUri } from '@/lib/lcu'
 import type { ChampSelectSession, ChatFriend, GameflowPhase, LCUEventMessage, Lobby } from '@/lib/lcu'
-import type { SonaConfig } from '@/lib/store'
+import { DEFAULT_NAME_EFFECT, nameEffectVariables, normalizeNameEffect, sameNameEffect, type NameEffectConfig } from './name-effect-config'
+import nameEffectCss from '@/styles/SummonerNameEffect.css?inline'
 import {
   clearNameGradientFromStatusMessage,
   decodeSonaStatusPayload,
@@ -11,7 +12,12 @@ import {
   type SummonerNameGradientEffect,
 } from '@/lib/features/beautify-client/avatar-status-sync'
 
-const PROFILE_NAME_SELECTOR = 'span.player-name__game-name'
+const PROFILE_NAME_SELECTOR = '.player-name__game-name'
+const SELF_CARD = '.social-identity-block, lol-social-identity'
+const LOBBY_CARD = 'lol-regalia-parties-v2-element'
+const IDENTITY_CARD = `${SELF_CARD}, ${LOBBY_CARD}`
+const NAME_LABEL = '.player-name__game-name, .identity-name, .summoner-name, .player-name, .game-name, .player-name-wrapper'
+const NON_NAME = '[data-sona-lobby-stats], .status-message, .player-name__tag-line, .player-name__tagline, .identity-status, .tag-line, .tagline, .player-title'
 const CHAMP_SELECT_NAME_SELECTOR = '.party.visible .summoner-wrapper.visible .player-name-wrapper'
 const FRIEND_NAME_SELECTORS = [
   '.lol-social-lower-pane-container lol-social-roster-member .member-name',
@@ -22,12 +28,7 @@ const PLAYER_NAME_SELECTORS = [PROFILE_NAME_SELECTOR, CHAMP_SELECT_NAME_SELECTOR
 const PLAYER_NAME_SELECTOR = PLAYER_NAME_SELECTORS.join(', ')
 const FRIENDS_URI = '/lol-chat/v1/friends'
 const EFFECT_ATTR = 'data-sona-name-gradient'
-const STYLE_ID = 'sona-summoner-name-effect-style'
-const START_COLOR_VAR = '--sona-name-gradient-start'
-const END_COLOR_VAR = '--sona-name-gradient-end'
-const ANGLE_VAR = '--sona-name-gradient-angle'
-
-type SummonerNameEffectConfig = SonaConfig['beautifySummonerNameEffect']
+const EFFECT_VARS = Object.keys(nameEffectVariables(DEFAULT_NAME_EFFECT))
 
 interface ChampSelectPlayerIdentity {
   isSelf: boolean
@@ -36,12 +37,7 @@ interface ChampSelectPlayerIdentity {
   names: string[]
 }
 
-let config: SummonerNameEffectConfig = {
-  enabled: false,
-  startColor: '#c8aa6e',
-  endColor: '#4a9eff',
-  angle: 90,
-}
+let config: NameEffectConfig = { enabled: false, ...DEFAULT_NAME_EFFECT }
 let registered = false
 let ownPuuid = ''
 let ownSummonerId = ''
@@ -54,6 +50,9 @@ let champSelectPlayersByCellId = new Map<string, ChampSelectPlayerIdentity>()
 let champSelectMyTeamOrder: ChampSelectPlayerIdentity[] = []
 let champSelectTheirTeamOrder: ChampSelectPlayerIdentity[] = []
 let lobbyPlayersByName = new Map<string, ChampSelectPlayerIdentity>()
+const lobbyPlayersById = new Map<string, ChampSelectPlayerIdentity>()
+const shadowObservers = new Map<ShadowRoot, MutationObserver>()
+let effectSheet: CSSStyleSheet | undefined
 let friendsUnsub: (() => void) | null = null
 let ownStatusUnsub: (() => void) | null = null
 let champSelectUnsub: (() => void) | null = null
@@ -91,70 +90,8 @@ function normalizeCellId(value: string | number | null | undefined): string {
   return /^\d+$/.test(normalized) ? normalized : ''
 }
 
-function getEffectSelector(): string {
-  return PLAYER_NAME_SELECTORS.map((selector) => `${selector}[${EFFECT_ATTR}]`).join(',\n')
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}
-
-function normalizeColor(value: string, fallback: string): string {
-  const color = value.trim().toLowerCase()
-  return /^#[0-9a-f]{6}$/.test(color) ? color : fallback
-}
-
 function getOwnEffect(): SummonerNameGradientEffect | null {
-  if (!config.enabled) return null
-  return {
-    startColor: normalizeColor(config.startColor, '#c8aa6e'),
-    endColor: normalizeColor(config.endColor, '#4a9eff'),
-    angle: clamp(Math.round(Number(config.angle) || 0), 0, 360),
-  }
-}
-
-function effectsEqual(
-  left: SummonerNameGradientEffect | null | undefined,
-  right: SummonerNameGradientEffect | null | undefined,
-): boolean {
-  if (!left || !right) return !left && !right
-  return left.startColor === right.startColor
-    && left.endColor === right.endColor
-    && left.angle === right.angle
-}
-
-function ensureEffectStyle() {
-  let style = document.getElementById(STYLE_ID)
-  if (style) return
-
-  style = document.createElement('style')
-  style.id = STYLE_ID
-
-  style.textContent = `
-    ${getEffectSelector()} {
-      background-image: linear-gradient(
-        var(${ANGLE_VAR}, 90deg),
-        var(${START_COLOR_VAR}, #c8aa6e) 0%,
-        var(${END_COLOR_VAR}, #4a9eff) 50%,
-        var(${START_COLOR_VAR}, #c8aa6e) 100%
-      ) !important;
-      background-size: 200% 100% !important;
-      background-repeat: repeat !important;
-      background-clip: text !important;
-      -webkit-background-clip: text !important;
-      color: transparent !important;
-      -webkit-text-fill-color: transparent !important;
-      animation: sona-name-water-flow 3.6s linear infinite;
-      will-change: background-position;
-    }
-
-    @keyframes sona-name-water-flow {
-      from { background-position: 200% center; }
-      to { background-position: 0% center; }
-    }
-  `
-  document.head.appendChild(style)
-  logger.debug('[NameEffect] Effect stylesheet attached to document.head')
+  return config.enabled ? config : null
 }
 
 function getComposedAttribute(element: Element, attributeNames: string[]): string {
@@ -326,27 +263,110 @@ function getEffectForElement(element: HTMLElement): SummonerNameGradientEffect |
 
 function clearElementEffect(element: HTMLElement) {
   element.removeAttribute(EFFECT_ATTR)
-  element.style.removeProperty(START_COLOR_VAR)
-  element.style.removeProperty(END_COLOR_VAR)
-  element.style.removeProperty(ANGLE_VAR)
+  for (const key of EFFECT_VARS) element.style.removeProperty(key)
   styledElements.delete(element)
 }
 
 function applyElementEffect(element: HTMLElement, effect: SummonerNameGradientEffect) {
-  element.setAttribute(EFFECT_ATTR, 'true')
-  element.style.setProperty(START_COLOR_VAR, effect.startColor)
-  element.style.setProperty(END_COLOR_VAR, effect.endColor)
-  element.style.setProperty(ANGLE_VAR, `${effect.angle}deg`)
+  if (element.getAttribute(EFFECT_ATTR) !== effect.mode) element.setAttribute(EFFECT_ATTR, effect.mode)
+  for (const [key, value] of Object.entries(nameEffectVariables(effect))) {
+    if (element.style.getPropertyValue(key) !== value) element.style.setProperty(key, value)
+  }
   styledElements.add(element)
 }
 
-function tryApplySummonerNameEffects(): boolean {
-  ensureEffectStyle()
-  const elements = document.querySelectorAll<HTMLElement>(PLAYER_NAME_SELECTOR)
-  let appliedCount = 0
+// 文档的 CSS 和 MutationObserver 都不会穿透名牌组件的 Shadow DOM。
+// 只访问主页身份区和房间名牌，所有根复用同一份样式。
+function observeNameRoot(root: ShadowRoot) {
+  if (shadowObservers.has(root)) return
+  const observer = new MutationObserver(scheduleIdentityMutationScan)
+  observer.observe(root, {
+    childList: true, characterData: true, subtree: true, attributes: true,
+    attributeFilter: ['class', 'puuid', 'summoner-id', 'data-puuid', 'data-summoner-id'],
+  })
+  shadowObservers.set(root, observer)
+}
 
+function ensureNameStyle(root: Document | ShadowRoot) {
+  if ('adoptedStyleSheets' in root && typeof CSSStyleSheet.prototype.replaceSync === 'function') {
+    if (!effectSheet) {
+      effectSheet = new CSSStyleSheet()
+      effectSheet.replaceSync(nameEffectCss)
+    }
+    if (!root.adoptedStyleSheets.includes(effectSheet)) {
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets, effectSheet]
+    }
+    return
+  }
+  if (root.getElementById('sona-name-effect-style')) return
+  const style = document.createElement('style')
+  style.id = 'sona-name-effect-style'
+  style.textContent = nameEffectCss
+  ;(root instanceof Document ? root.head : root).appendChild(style)
+}
+
+function cardEffect(card: Element, name: string): SummonerNameGradientEffect | null {
+  if (card.matches(SELF_CARD)) return getOwnEffect()
+  const puuid = normalize(card.getAttribute('puuid') || card.getAttribute('data-puuid'))
+  const id = normalizeId(card.getAttribute('summoner-id') || card.getAttribute('data-summoner-id'))
+  // 房间换位时旧名字可能尚未刷新。只要有明确 ID，就不再按旧名字猜测。
+  if (puuid || id) {
+    const member = lobbyPlayersById.get(puuid ? `p:${puuid}` : `s:${id}`)
+    if (member?.isSelf || (puuid ? puuid === ownPuuid : id === ownSummonerId)) return getOwnEffect()
+    const friend = puuid ? effectsByPuuid.get(puuid) : effectsBySummonerId.get(id)
+    if (friend || !member) return friend ?? null
+    return effectsBySummonerId.get(member.summonerId) ?? effectsByPuuid.get(member.puuid) ?? null
+  }
+  if (card.closest('.lobby-banner.local')) return getOwnEffect()
+  const member = lobbyPlayersByName.get(name)
+  if (member) return getEffectForIdentity(member)
+  return ownNames.has(name) ? getOwnEffect() : effectsByName.get(name) ?? null
+}
+
+function collectCardNames(targets: Map<HTMLElement, SummonerNameGradientEffect | null>) {
+  const activeRoots = new Set<ShadowRoot>()
+  const scan = (root: Element | ShadowRoot, card: Element) => {
+    if (root instanceof ShadowRoot) {
+      activeRoots.add(root)
+      observeNameRoot(root)
+    }
+    for (const node of root.querySelectorAll<HTMLElement>('*')) {
+      if (node.shadowRoot) scan(node.shadowRoot, card)
+      if (node.childElementCount || node.matches('style, script, slot')) continue
+      const name = normalize(node.textContent)
+      if (!name || name.startsWith('#') || node.closest(NON_NAME)) continue
+      // 不给整个身份容器上色，避免签名、等级、称号、Tag 一起被染色。
+      const label = node.closest(NAME_LABEL)
+      const knownName = ownNames.has(name) || (!card.matches(SELF_CARD) && (lobbyPlayersByName.has(name) || effectsByName.has(name)))
+      if (!knownName && (!label || normalize(label.textContent) !== name)) continue
+      const effect = cardEffect(card, name)
+      if (effect && root instanceof ShadowRoot) ensureNameStyle(root)
+      targets.set(node, effect)
+    }
+  }
+  document.querySelectorAll(IDENTITY_CARD).forEach((card) => {
+    scan(card, card)
+    if (card.shadowRoot) scan(card.shadowRoot, card)
+  })
+  for (const [root, observer] of shadowObservers) {
+    if (activeRoots.has(root)) continue
+    observer.disconnect()
+    shadowObservers.delete(root)
+  }
+}
+
+function tryApplySummonerNameEffects(): boolean {
+  ensureNameStyle(document)
+  const elements = document.querySelectorAll<HTMLElement>(PLAYER_NAME_SELECTOR)
+  const targets = new Map<HTMLElement, SummonerNameGradientEffect | null>()
+  let appliedCount = 0
   elements.forEach((element) => {
-    const effect = getEffectForElement(element)
+    if (!element.closest(IDENTITY_CARD)) targets.set(element, getEffectForElement(element))
+  })
+  const otherCount = targets.size
+  collectCardNames(targets)
+  const cardNameCount = targets.size - otherCount
+  targets.forEach((effect, element) => {
     if (effect) {
       applyElementEffect(element, effect)
       appliedCount++
@@ -355,8 +375,7 @@ function tryApplySummonerNameEffects(): boolean {
   })
 
   Array.from(styledElements).forEach((element) => {
-    if (!element.isConnected) styledElements.delete(element)
-    else if (!element.matches(PLAYER_NAME_SELECTOR)) clearElementEffect(element)
+    if (!element.isConnected || !targets.has(element)) clearElementEffect(element)
   })
 
   const profileNameCount = document.querySelectorAll(PROFILE_NAME_SELECTOR).length
@@ -365,6 +384,7 @@ function tryApplySummonerNameEffects(): boolean {
   const scanSignature = [
     config.enabled,
     profileNameCount,
+    cardNameCount,
     champSelectNameCount,
     appliedCount,
     Boolean(ownPuuid),
@@ -379,9 +399,10 @@ function tryApplySummonerNameEffects(): boolean {
   if (scanSignature !== lastDomScanSignature) {
     lastDomScanSignature = scanSignature
     logger.debug(
-      '[NameEffect] DOM scan: enabled=%s profileTargets=%d champSelectTargets=%d friendTargets=%d applied=%d ownIdentity=%s remotePuuids=%d remoteSummonerIds=%d remoteFriendIds=%d champSelectPlayers=%d lobbyNames=%d',
+      '[NameEffect] DOM scan: enabled=%s profileTargets=%d cardNames=%d champSelectTargets=%d friendTargets=%d applied=%d ownIdentity=%s remotePuuids=%d remoteSummonerIds=%d remoteFriendIds=%d champSelectPlayers=%d lobbyNames=%d',
       config.enabled,
       profileNameCount,
+      cardNameCount,
       champSelectNameCount,
       friendNameCount,
       appliedCount,
@@ -393,7 +414,7 @@ function tryApplySummonerNameEffects(): boolean {
       lobbyPlayersByName.size,
     )
   }
-  return elements.length > 0
+  return targets.size > 0
 }
 
 function indexFriendEffect(friend: ChatFriend, effect: SummonerNameGradientEffect) {
@@ -462,11 +483,14 @@ async function refreshFriendEffects() {
 
 function updateLobbyPlayers(lobby: Lobby | null) {
   const nextByName = new Map<string, ChampSelectPlayerIdentity>()
+  lobbyPlayersById.clear()
+  const localPuuid = normalize(lobby?.localMember?.puuid) || ownPuuid
+  const localId = normalizeId(lobby?.localMember?.summonerId) || ownSummonerId
 
   for (const member of lobby?.members ?? []) {
     const identity: ChampSelectPlayerIdentity = {
-      isSelf: normalize(member.puuid) === ownPuuid
-        || normalizeId(member.summonerId) === ownSummonerId,
+      isSelf: Boolean(localPuuid && normalize(member.puuid) === localPuuid)
+        || Boolean(localId && normalizeId(member.summonerId) === localId),
       puuid: normalize(member.puuid),
       summonerId: normalizeId(member.summonerId),
       names: [member.summonerName, member.summonerInternalName]
@@ -474,6 +498,8 @@ function updateLobbyPlayers(lobby: Lobby | null) {
         .filter(Boolean),
     }
     identity.names.forEach((name) => nextByName.set(name, identity))
+    if (identity.puuid) lobbyPlayersById.set(`p:${identity.puuid}`, identity)
+    if (identity.summonerId) lobbyPlayersById.set(`s:${identity.summonerId}`, identity)
   }
 
   lobbyPlayersByName = nextByName
@@ -662,12 +688,13 @@ function loadOwnIdentity(): Promise<void> {
 
 async function syncOwnStatusPayload() {
   if (statusSyncPromise) return statusSyncPromise
+  const effect = getOwnEffect()
 
   statusSyncPromise = (async () => {
-    const effect = getOwnEffect()
     const chatMe = await lcu.getChatMe()
+    if (!sameNameEffect(effect, getOwnEffect())) return
     const currentEffect = decodeSonaStatusPayload(chatMe.statusMessage)?.nameGradient
-    if (effectsEqual(effect, currentEffect)) {
+    if (sameNameEffect(effect, currentEffect)) {
       logger.debug('[NameEffect] Status payload already synchronized: %s', effect ? 'enabled' : 'disabled')
       return
     }
@@ -682,6 +709,8 @@ async function syncOwnStatusPayload() {
     })
     .finally(() => {
       statusSyncPromise = null
+      // A slider edit during a pending write may have lost its debounce timer.
+      if (!sameNameEffect(effect, getOwnEffect()) && statusSyncTimer == null) scheduleStatusSync()
     })
 
   return statusSyncPromise
@@ -713,13 +742,14 @@ function startIdentityMutationObserver() {
 
         const target = mutation.target
         return target instanceof Element && (
+          styledElements.has(target as HTMLElement) || target.closest(IDENTITY_CARD) ||
           target.matches('.party, .summoner-wrapper, .player-name-wrapper, lol-social-roster-member')
           || Boolean(target.closest('.summoner-wrapper, lol-social-roster-member, [class*="lol-social-roster-member"]'))
         )
       }
 
       const parent = mutation.target.parentElement
-      return Boolean(parent?.closest(PLAYER_NAME_SELECTOR))
+      return Boolean(parent?.closest(PLAYER_NAME_SELECTOR) || parent?.closest(IDENTITY_CARD))
     })
     if (shouldScan) scheduleIdentityMutationScan()
   })
@@ -791,13 +821,8 @@ export function initSummonerNameEffect() {
   scheduleStartupProbe()
 }
 
-export function updateSummonerNameEffect(nextConfig: SummonerNameEffectConfig) {
-  config = {
-    enabled: Boolean(nextConfig.enabled),
-    startColor: normalizeColor(nextConfig.startColor, '#c8aa6e'),
-    endColor: normalizeColor(nextConfig.endColor, '#4a9eff'),
-    angle: clamp(Math.round(Number(nextConfig.angle) || 0), 0, 360),
-  }
+export function updateSummonerNameEffect(nextConfig: NameEffectConfig) {
+  config = { ...normalizeNameEffect(nextConfig), enabled: Boolean(nextConfig.enabled) }
   logger.debug(
     '[NameEffect] Config updated: enabled=%s colors=%s,%s angle=%d',
     config.enabled,
