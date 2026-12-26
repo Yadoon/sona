@@ -23,6 +23,20 @@ export const MANUAL_UPDATE_REQUIRED_STORE_KEY = 'sona-shell:manual-update-requir
 
 export type CoreSource = 'bundled' | 'remote'
 
+export type HotUpdateDownloadStatus =
+  | 'disabled'
+  | 'latest'
+  | 'blocked'
+  | 'shell-too-old'
+  | 'downloaded'
+  | 'failed'
+
+export interface HotUpdateDownloadResult {
+  status: HotUpdateDownloadStatus
+  version?: string
+  error?: string
+}
+
 /** 壳传给本体 init 的运行环境。 */
 export interface ShellEnv {
   apiVersion: number
@@ -34,6 +48,10 @@ export interface ShellEnv {
   coreSource: CoreSource
   /** 随插件一起安装的内置本体版本。 */
   bundledVersion: string
+  /** 壳暴露给本体的按需热更新下载入口（用户确认后触发，仅正式构建提供）。 */
+  downloadHotUpdate?: () => Promise<HotUpdateDownloadResult>
+  /** 查询本地已下载待重启生效的热更新版本号。 */
+  getSavedCoreVersion?: () => string | null
 }
 
 /** 本体导出的入口。 */

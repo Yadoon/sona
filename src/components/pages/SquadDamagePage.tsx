@@ -28,18 +28,23 @@ import '@/styles/SquadDamagePage.css'
 
 type SummarySortKey = 'avgDamage' | 'totalDamage' | 'avgShare' | 'lowestCount'
 
-const COUNT_PRESETS = [5, 10, 20, 30, 50]
 const TIME_PRESETS: Array<{ value: SquadTimePreset; label: string }> = [
+  { value: '24h', label: '最近 24h' },
   { value: 'today', label: '今天' },
   { value: '12h', label: '最近 12h' },
-  { value: '24h', label: '最近 24h' },
-  { value: 'custom', label: '自定义' },
+  { value: 'custom', label: '自定义时间段' },
+]
+const QUERY_MODES: Array<{ value: SquadQueryMode; label: string; title: string }> = [
+  { value: 'session', label: '按车次', title: '自动回溯最近 14 天共同对局并按休息间隔切分车次，默认直出最近一车' },
+  { value: 'time', label: '按时间', title: '按最近 24h / 今天 / 最近 12h / 自定义起止时间统计' },
+  { value: 'week', label: '自然周', title: '按中国日历自然周（周一 00:00 ~ 周日 23:59）统计' },
+  { value: 'count', label: '局数', title: '按指定共同对局数量（1~200局）统计' },
 ]
 const SESSION_GAP_OPTIONS: Array<{ minutes: number; label: string }> = [
-  { minutes: 60, label: '1h' },
-  { minutes: 90, label: '1.5h' },
-  { minutes: 120, label: '2h' },
-  { minutes: 240, label: '4h' },
+  { minutes: 60, label: '1 小时' },
+  { minutes: 90, label: '1.5 小时' },
+  { minutes: 120, label: '2 小时' },
+  { minutes: 240, label: '4 小时' },
 ]
 
 function toDateTimeLocalValue(ms: number): string {
@@ -88,15 +93,15 @@ export function SquadDamagePage() {
   const [addingManual, setAddingManual] = useState(false)
   const [manualError, setManualError] = useState('')
 
-  const [queryMode, setQueryMode] = useState<SquadQueryMode>('count')
-  const [timePreset, setTimePreset] = useState<SquadTimePreset>('today')
+  const [queryMode, setQueryMode] = useState<SquadQueryMode>('session')
+  const [timePreset, setTimePreset] = useState<SquadTimePreset>('24h')
   const [customStartInput, setCustomStartInput] = useState(() => {
     const now = Date.now()
     return toDateTimeLocalValue(now - 12 * 3600_000)
   })
   const [customEndInput, setCustomEndInput] = useState(() => toDateTimeLocalValue(Date.now()))
   const [weekOffset, setWeekOffset] = useState(0)
-  const [targetCountInput, setTargetCountInput] = useState('10')
+  const [targetCountInput, setTargetCountInput] = useState('20')
   const [queueFilter, setQueueFilter] = useState<SquadQueueFilter>('all')
   const [sameTeamOnly, setSameTeamOnly] = useState(false)
   const [excludeRemake, setExcludeRemake] = useState(true)
@@ -250,7 +255,12 @@ export function SquadDamagePage() {
         onProgress: setProgress,
       })
       setResult(data)
-      setSelectedSessionIds(null)
+      if (mode === 'session' && data.matches.length > 0) {
+        const nextSessions = splitMatchesIntoSessions(data.matches, sessionGapMinutes)
+        setSelectedSessionIds(nextSessions.length > 1 ? [nextSessions[0].id] : null)
+      } else {
+        setSelectedSessionIds(null)
+      }
       if (data.matches.length > 0) {
         setPickerOpen(false)
         setPresets(saveRecentSquadPreset(selectedPlayers))
@@ -330,7 +340,12 @@ export function SquadDamagePage() {
 
   const handleChangeGapMinutes = (minutes: number) => {
     setSessionGapMinutes(minutes)
-    setSelectedSessionIds(null)
+    if (result && result.queryMode === 'session' && result.matches.length > 0) {
+      const nextSessions = splitMatchesIntoSessions(result.matches, minutes)
+      setSelectedSessionIds(nextSessions.length > 1 ? [nextSessions[0].id] : null)
+    } else {
+      setSelectedSessionIds(null)
+    }
   }
 
   const handleExportHtmlReport = () => {
@@ -576,51 +591,90 @@ export function SquadDamagePage() {
 
         <div className="sona-squad-controls">
           <div className="sona-squad-control-group">
-            <button
-              type="button"
-              className={`sona-squad-chip-btn${queryMode === 'count' ? ' sona-squad-chip-btn--active' : ''}`}
-              onClick={() => setQueryMode('count')}
-              disabled={querying}
-            >
-              按局数
-            </button>
-            <button
-              type="button"
-              className={`sona-squad-chip-btn${queryMode === 'time' ? ' sona-squad-chip-btn--active' : ''}`}
-              onClick={() => {
-                setQueryMode('time')
-                if (timePreset === 'custom') {
-                  setCustomEndInput(toDateTimeLocalValue(Date.now()))
-                }
-              }}
-              disabled={querying}
-              title="按今天 / 最近12h / 最近24h / 自定义起止时间统计"
-            >
-              按时间
-            </button>
-            <button
-              type="button"
-              className={`sona-squad-chip-btn${queryMode === 'week' ? ' sona-squad-chip-btn--active' : ''}`}
-              onClick={() => setQueryMode('week')}
-              disabled={querying}
-              title="按中国日历自然周（周一 00:00 ~ 周日 23:59）统计"
-            >
-              自然周 (周一~周日)
-            </button>
+            <div className="sona-squad-segmented" role="tablist" aria-label="查询维度">
+              {QUERY_MODES.map((m) => (
+                <button
+                  key={m.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={queryMode === m.value}
+                  className={`sona-squad-seg-btn${queryMode === m.value ? ' sona-squad-seg-btn--active' : ''}`}
+                  onClick={() => {
+                    setQueryMode(m.value)
+                    if (m.value === 'time' && timePreset === 'custom') {
+                      setCustomEndInput(toDateTimeLocalValue(Date.now()))
+                    }
+                  }}
+                  disabled={querying}
+                  title={m.title}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
 
-            {queryMode === 'count' ? (
-              <>
-                {COUNT_PRESETS.map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    className={`sona-squad-chip-btn${Number(targetCountInput) === n ? ' sona-squad-chip-btn--active' : ''}`}
-                    onClick={() => setTargetCountInput(String(n))}
-                    disabled={querying}
-                  >
-                    {n}局
-                  </button>
+            {queryMode === 'time' && (
+              <select
+                className="sona-squad-select sona-squad-select--compact"
+                value={timePreset}
+                onChange={(e) => {
+                  const next = e.target.value as SquadTimePreset
+                  setTimePreset(next)
+                  if (next === 'custom') {
+                    setCustomEndInput(toDateTimeLocalValue(Date.now()))
+                  }
+                }}
+                disabled={querying}
+                title="时间范围预设"
+              >
+                {TIME_PRESETS.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
                 ))}
+              </select>
+            )}
+
+            {queryMode === 'week' && (
+              <div className="sona-squad-stepper">
+                <button
+                  type="button"
+                  className="sona-squad-stepper-btn"
+                  onClick={() => handleSwitchWeek(weekOffset - 1)}
+                  disabled={querying}
+                  title="上一自然周"
+                >
+                  ‹
+                </button>
+                <span className="sona-squad-stepper-text" title={currentWeekRange.label}>
+                  {weekOffset === 0 ? `本周 ${currentWeekRange.shortRange}` : currentWeekRange.label}
+                </span>
+                <button
+                  type="button"
+                  className="sona-squad-stepper-btn"
+                  onClick={() => handleSwitchWeek(weekOffset + 1)}
+                  disabled={querying || weekOffset >= 0}
+                  title="下一自然周"
+                >
+                  ›
+                </button>
+                {weekOffset !== 0 && (
+                  <button
+                    type="button"
+                    className="sona-squad-stepper-btn sona-squad-stepper-btn--reset"
+                    onClick={() => handleSwitchWeek(0)}
+                    disabled={querying}
+                    title="回到本周"
+                  >
+                    本周
+                  </button>
+                )}
+              </div>
+            )}
+
+            {queryMode === 'count' && (
+              <label className="sona-squad-inline-count" title="自定义目标共同对局数量 (1-200)">
+                <span>最近</span>
                 <input
                   type="number"
                   min={1}
@@ -629,81 +683,9 @@ export function SquadDamagePage() {
                   value={targetCountInput}
                   onChange={(e) => setTargetCountInput(e.target.value)}
                   disabled={querying}
-                  title="自定义目标共同对局数量 (1-200)"
                 />
-              </>
-            ) : queryMode === 'time' ? (
-              <>
-                {TIME_PRESETS.map((item) => (
-                  <button
-                    key={item.value}
-                    type="button"
-                    className={`sona-squad-chip-btn${timePreset === item.value ? ' sona-squad-chip-btn--active' : ''}`}
-                    onClick={() => {
-                      setTimePreset(item.value)
-                      if (item.value === 'custom') {
-                        setCustomEndInput(toDateTimeLocalValue(Date.now()))
-                      }
-                    }}
-                    disabled={querying}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-                {timePreset === 'custom' && (
-                  <div className="sona-squad-datetime-range">
-                    <input
-                      type="datetime-local"
-                      className="sona-squad-datetime-input"
-                      value={customStartInput}
-                      onChange={(e) => setCustomStartInput(e.target.value)}
-                      disabled={querying}
-                      title="开始时间"
-                    />
-                    <span className="sona-squad-label">~</span>
-                    <input
-                      type="datetime-local"
-                      className="sona-squad-datetime-input"
-                      value={customEndInput}
-                      onChange={(e) => setCustomEndInput(e.target.value)}
-                      disabled={querying}
-                      title="结束时间"
-                    />
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="sona-squad-chip-btn"
-                  onClick={() => handleSwitchWeek(weekOffset - 1)}
-                  disabled={querying}
-                  title="查看上一自然周"
-                >
-                  ← 上一周
-                </button>
-                <span className="sona-squad-week-label">{currentWeekRange.label}</span>
-                <button
-                  type="button"
-                  className="sona-squad-chip-btn"
-                  onClick={() => handleSwitchWeek(weekOffset + 1)}
-                  disabled={querying || weekOffset >= 0}
-                  title="查看下一自然周"
-                >
-                  下一周 →
-                </button>
-                {weekOffset !== 0 && (
-                  <button
-                    type="button"
-                    className="sona-squad-chip-btn"
-                    onClick={() => handleSwitchWeek(0)}
-                    disabled={querying}
-                  >
-                    回本周
-                  </button>
-                )}
-              </>
+                <span>局</span>
+              </label>
             )}
 
             <select
@@ -735,7 +717,7 @@ export function SquadDamagePage() {
                 onChange={(e) => setSameTeamOnly(e.target.checked)}
                 disabled={querying}
               />
-              仅限同队
+              仅同队
             </label>
             <label className="sona-squad-checkbox-label">
               <input
@@ -744,14 +726,37 @@ export function SquadDamagePage() {
                 onChange={(e) => setExcludeRemake(e.target.checked)}
                 disabled={querying}
               />
-              跳过重开
+              跳重开
             </label>
           </div>
 
           <SonaButton onClick={() => void handleStartQuery()} disabled={!querying && selectedPlayers.length < 2}>
-            {querying ? '停止扫描' : '查询共同伤害'}
+            {querying ? '停止扫描' : queryMode === 'session' ? '查询车次' : '查询对账'}
           </SonaButton>
         </div>
+
+        {queryMode === 'time' && timePreset === 'custom' && (
+          <div className="sona-squad-custom-time-row">
+            <span className="sona-squad-label">自定义时间段：</span>
+            <input
+              type="datetime-local"
+              className="sona-squad-datetime-input"
+              value={customStartInput}
+              onChange={(e) => setCustomStartInput(e.target.value)}
+              disabled={querying}
+              title="开始时间"
+            />
+            <span className="sona-squad-label">~</span>
+            <input
+              type="datetime-local"
+              className="sona-squad-datetime-input"
+              value={customEndInput}
+              onChange={(e) => setCustomEndInput(e.target.value)}
+              disabled={querying}
+              title="结束时间"
+            />
+          </div>
+        )}
       </div>
 
       {/* 进度与错误状态 */}
@@ -770,7 +775,7 @@ export function SquadDamagePage() {
       <div className="sona-squad-body">
         {!result && !querying && (
           <div className="sona-squad-empty">
-            <div>先勾上要一起对账的好友（支持多人交集，至少 2 人），设定想查的共同局数，点击「查询共同伤害」。</div>
+            <div>勾上一起开黑的好友（支持多人交集，至少 2 人），直接点击「查询车次」即可自动识别最近几波开黑并直出最近一车账单。</div>
             <div>会为你汇总每人的场均伤害、队内伤害占比、以及谁拿了最多「🔥 打火」和「🐑 小拇指」。</div>
           </div>
         )}
@@ -786,23 +791,33 @@ export function SquadDamagePage() {
 
         {result && result.matches.length > 0 && (
           <>
-            {/* 自动识别开黑车次（Session）切换条 */}
-            {sessions.length > 0 && (
-              <div className="sona-squad-sessions-bar">
-                <div className="sona-squad-sessions-list">
-                  <span className="sona-squad-label" title="按相邻两局的休息间隔自动分段，点击车次可单选或多选合并">
-                    开黑车次 ({sessions.length})：
-                  </span>
-                  {sessions.length > 1 && (
-                    <button
-                      type="button"
-                      className={`sona-squad-session-btn${!isFilteredBySession ? ' sona-squad-session-btn--active' : ''}`}
-                      onClick={() => setSelectedSessionIds(null)}
+            {/* 独立主角区：开黑车次卡片栏 */}
+            {sessions.length > 0 && (result.queryMode === 'session' || sessions.length > 1) && (
+              <div className="sona-squad-sessions-panel">
+                <div className="sona-squad-sessions-head">
+                  <div className="sona-squad-sessions-title-wrap">
+                    <span className="sona-squad-section-title">开黑车次</span>
+                    <span className="sona-squad-dmg-sub">
+                      共识别 {sessions.length} 车 · {sessions.length > 1 ? '点击切换，可多选合并' : '当前仅 1 车'}
+                    </span>
+                  </div>
+                  <label className="sona-squad-gap-select-wrap" title="相邻两局休息间隔超过此时间即自动切分为不同车次">
+                    <span className="sona-squad-label">断档</span>
+                    <select
+                      className="sona-squad-select sona-squad-select--mini"
+                      value={String(sessionGapMinutes)}
+                      onChange={(e) => handleChangeGapMinutes(Number(e.target.value))}
                     >
-                      <span>全部</span>
-                      <span className="sona-squad-session-meta">{result.matches.length}局</span>
-                    </button>
-                  )}
+                      {SESSION_GAP_OPTIONS.map((opt) => (
+                        <option key={opt.minutes} value={String(opt.minutes)}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="sona-squad-sessions-grid">
                   {sessions.map((session) => {
                     const isSelected =
                       sessions.length === 1 ||
@@ -811,7 +826,7 @@ export function SquadDamagePage() {
                       <button
                         key={session.id}
                         type="button"
-                        className={`sona-squad-session-btn${isSelected ? ' sona-squad-session-btn--active' : ''}`}
+                        className={`sona-squad-session-card${isSelected ? ' sona-squad-session-card--active' : ''}`}
                         onClick={() => handleToggleSession(session.id)}
                         title={
                           sessions.length > 1
@@ -819,51 +834,52 @@ export function SquadDamagePage() {
                             : `${session.title} · ${session.timeRangeLabel}`
                         }
                       >
-                        <span>{session.title}</span>
-                        <span className="sona-squad-session-meta">
-                          {session.matches.length}局 · {session.timeRangeLabel}
-                        </span>
+                        <div className="sona-squad-session-card-top">
+                          <span className="sona-squad-session-card-title">{session.title}</span>
+                          <span className="sona-squad-session-card-count">{session.matches.length} 局</span>
+                        </div>
+                        <div className="sona-squad-session-card-time">{session.timeRangeLabel}</div>
                       </button>
                     )
                   })}
-                </div>
-                <div className="sona-squad-gap-control" title="相邻两局间隔超过此时间即自动切分为不同车次">
-                  <span className="sona-squad-label">断档切分:</span>
-                  {SESSION_GAP_OPTIONS.map((opt) => (
+                  {sessions.length > 1 && (
                     <button
-                      key={opt.minutes}
                       type="button"
-                      className={`sona-squad-chip-btn${sessionGapMinutes === opt.minutes ? ' sona-squad-chip-btn--active' : ''}`}
-                      onClick={() => handleChangeGapMinutes(opt.minutes)}
+                      className={`sona-squad-session-card sona-squad-session-card--all${!isFilteredBySession ? ' sona-squad-session-card--active' : ''}`}
+                      onClick={() => setSelectedSessionIds(null)}
+                      title="合并查看本次扫描到的全部车次"
                     >
-                      {opt.label}
+                      <div className="sona-squad-session-card-top">
+                        <span className="sona-squad-session-card-title">全部合并</span>
+                        <span className="sona-squad-session-card-count">{result.matches.length} 局</span>
+                      </div>
+                      <div className="sona-squad-session-card-time">共 {sessions.length} 车汇总</div>
                     </button>
-                  ))}
+                  )}
                 </div>
               </div>
             )}
 
             <div>
               <div className="sona-squad-section-head">
-                <span className="sona-squad-section-title">
-                  伤害对账总榜（
-                  {isFilteredBySession
-                    ? `${activeScopeSummaryLabel} · ${activeMatches.length} / ${result.matches.length} 场`
-                    : `${
-                        result.queryMode === 'week' && result.weekRange
-                          ? `${result.weekRange.label} · `
+                <div
+                  className="sona-squad-section-title-group"
+                  title={`共扫描 ${result.scannedGames} 局${result.aborted ? '（已手动停止）' : result.reachedEnd ? '（已到范围尽头）' : ''}`}
+                >
+                  <span className="sona-squad-section-title">伤害对账总榜</span>
+                  <span className="sona-squad-section-sub">
+                    {isFilteredBySession
+                      ? `${activeSessions.length === 1 ? activeSessions[0].title : `已合并 ${activeSessions.length} 车`} · ${activeMatches.length} 场`
+                      : result.queryMode === 'session'
+                        ? `${sessions.length === 1 ? '最近一车' : `全部 ${sessions.length} 车`} · ${activeMatches.length} 场`
+                        : result.queryMode === 'week' && result.weekRange
+                          ? `${result.weekRange.label} · ${activeMatches.length} 场`
                           : result.queryMode === 'time' && result.timeRange
-                            ? `${result.timeRange.label} · `
-                            : ''
-                      }命中 ${result.matches.length} 场共同对局`}
-                  {' · '}共扫描 {result.scannedGames} 局
-                  {result.aborted
-                    ? ' · 已手动停止'
-                    : result.queryMode === 'count' && result.matches.length < result.targetCount && result.reachedEnd
-                      ? ' · 已到历史尽头'
-                      : ''}
-                  ）
-                </span>
+                            ? `${result.timeRange.label} · ${activeMatches.length} 场`
+                            : `最近 ${activeMatches.length} 场`}
+                    {result.aborted ? ' · 已停止' : ''}
+                  </span>
+                </div>
                 <div className="sona-squad-control-group">
                   <button
                     type="button"

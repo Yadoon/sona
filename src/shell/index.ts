@@ -17,6 +17,7 @@ import {
   SHELL_API_VERSION,
   type CoreManifest,
   type CoreSource,
+  type HotUpdateDownloadResult,
   type ShellEnv,
   type SonaCoreModule,
 } from './contract'
@@ -47,8 +48,6 @@ const BLOCKED_KEY = 'sona-shell:blocked'
 
 /** 同一热更新版本连续这么多次没能完成启动，就拉黑并回退到内置版本。 */
 const MAX_FAILED_BOOTS = 2
-/** 启动后延迟检查更新：清单只有约 100 字节，稍微错开客户端启动的请求高峰即可。 */
-const UPDATE_CHECK_DELAY_MS = 3_000
 const MANIFEST_TIMEOUT_MS = 10_000
 const CORE_DOWNLOAD_TIMEOUT_MS = 60_000
 const LOG_PREFIX = '[Sona][Shell]'
@@ -122,12 +121,6 @@ export function load() {
   if (runningSource === 'remote') {
     DataStore.set(BOOT_KEY, { version: runningVersion, pending: false, failures: 0 } satisfies BootRecord)
   }
-
-  if (__SHELL_HOT_UPDATE__) {
-    window.setTimeout(() => {
-      void checkForCoreUpdate()
-    }, UPDATE_CHECK_DELAY_MS)
-  }
 }
 
 // ==================== 调试入口 ====================
@@ -173,6 +166,8 @@ function createEnv(coreVersion: string, coreSource: CoreSource): ShellEnv {
     coreVersion,
     coreSource,
     bundledVersion: BUNDLED_VERSION,
+    downloadHotUpdate: __SHELL_HOT_UPDATE__ ? checkForCoreUpdate : undefined,
+    getSavedCoreVersion: () => readSavedCore()?.version ?? null,
   }
 }
 
@@ -248,17 +243,18 @@ function evaluateCore(code: string): SonaCoreModule {
 
 // ==================== 检查并下载更新 ====================
 
-/** 更新检查结果，供调试入口在控制台查看。 */
-type UpdateCheckResult =
-  | 'disabled'
-  | 'latest'
-  | 'blocked'
-  | 'shell-too-old'
-  | 'downloaded'
-  | 'failed'
+let downloadInFlight: Promise<HotUpdateDownloadResult> | null = null
 
-async function checkForCoreUpdate(): Promise<UpdateCheckResult> {
-  if (!isDynamicUpdateEnabled()) return 'disabled'
+async function checkForCoreUpdate(): Promise<HotUpdateDownloadResult> {
+  if (downloadInFlight) return downloadInFlight
+  downloadInFlight = runCoreUpdate().finally(() => {
+    downloadInFlight = null
+  })
+  return downloadInFlight
+}
+
+async function runCoreUpdate(): Promise<HotUpdateDownloadResult> {
+  if (!isDynamicUpdateEnabled()) return { status: 'disabled' }
 
   try {
     const { manifest, ref } = await fetchManifest()
@@ -268,11 +264,11 @@ async function checkForCoreUpdate(): Promise<UpdateCheckResult> {
 
     if (compareVersion(manifest.version, newestLocal) <= 0) {
       console.info('%s 已是最新版本 v%s', LOG_PREFIX, newestLocal)
-      return 'latest'
+      return { status: 'latest', version: newestLocal }
     }
     if (getBlockedVersions().includes(manifest.version)) {
       console.warn('%s 最新版本 v%s 已被拉黑，跳过下载', LOG_PREFIX, manifest.version)
-      return 'blocked'
+      return { status: 'blocked', version: manifest.version }
     }
     if (manifest.minShellApi > SHELL_API_VERSION) {
       DataStore.set(MANUAL_UPDATE_REQUIRED_STORE_KEY, manifest.version)
@@ -283,7 +279,7 @@ async function checkForCoreUpdate(): Promise<UpdateCheckResult> {
         manifest.minShellApi,
         SHELL_API_VERSION,
       )
-      return 'shell-too-old'
+      return { status: 'shell-too-old', version: manifest.version }
     }
 
     console.info('%s 发现新版本 v%s，开始下载', LOG_PREFIX, manifest.version)
@@ -305,10 +301,11 @@ async function checkForCoreUpdate(): Promise<UpdateCheckResult> {
     console.info('%s v%s 已保存，下次启动生效', LOG_PREFIX, manifest.version)
     // Ctrl+Enter 是当前 Pengu Loader 版本的重启客户端快捷键；重启后壳会读到新保存的版本。
     safeToast('success', `Sona v${manifest.version} 已下载，按 Ctrl+Enter 重启客户端后即可生效`)
-    return 'downloaded'
+    return { status: 'downloaded', version: manifest.version }
   } catch (error) {
-    console.warn('%s 检查或下载更新失败，下次启动再试:', LOG_PREFIX, error)
-    return 'failed'
+    const message = error instanceof Error ? error.message : String(error)
+    console.warn('%s 检查或下载更新失败:', LOG_PREFIX, error)
+    return { status: 'failed', error: message }
   }
 }
 

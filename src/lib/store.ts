@@ -254,7 +254,7 @@ const DEFAULT_CONFIG: SonaConfig = {
   hideSonaIcon: false,
   locale: 'auto',
   skippedUpdateVersion: null,
-  dynamicCoreUpdate: false,
+  dynamicCoreUpdate: true,
   lastSeenVersion: null,
   windowEffect: 'none',
   champSelectAssist: false,

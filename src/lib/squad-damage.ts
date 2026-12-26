@@ -49,7 +49,7 @@ export interface SquadPreset {
 }
 
 export type SquadQueueFilter = 'all' | 'kiwi' | number
-export type SquadQueryMode = 'count' | 'time' | 'week'
+export type SquadQueryMode = 'session' | 'time' | 'week' | 'count'
 export type SquadTimePreset = 'today' | '12h' | '24h' | 'custom'
 
 export interface SquadTimeRange {
@@ -452,6 +452,8 @@ export function getCnNaturalWeekRange(weekOffset = 0, nowMs = Date.now()): Squad
 const PAGE_SIZE = 100
 const MAX_SCAN_PAGES = 30
 const MIN_GAME_DURATION_SEC = 180
+const SESSION_LOOKBACK_DAYS = 14
+const SESSION_MAX_MATCHES = 100
 
 function formatPlayerDisplayName(gameName: string, _tagLine: string, note?: string, isSelf = false): string {
   const cleanName = gameName.trim() || '未知召唤师'
@@ -756,11 +758,18 @@ export async function querySquadSharedDamage(options: SquadQueryOptions): Promis
     throw new Error('请至少选择 2 位玩家（例如「我 + 至少 1 位好友」）进行对比')
   }
 
+  const isSessionMode = queryMode === 'session'
   const isWeekMode = queryMode === 'week' && Boolean(weekRange)
   const isTimeMode = queryMode === 'time' && Boolean(timeRange)
-  const activeRange = isWeekMode ? weekRange : isTimeMode ? timeRange : undefined
-  const isRangeMode = Boolean(activeRange)
-  const targetCount = isRangeMode ? 500 : Math.max(1, Math.min(200, Math.floor(rawTarget || 10)))
+  const sessionWindow = isSessionMode
+    ? { startMs: Date.now() - SESSION_LOOKBACK_DAYS * 24 * 3600_000, endMs: Date.now() }
+    : undefined
+  const activeRange = isWeekMode ? weekRange : isTimeMode ? timeRange : sessionWindow
+  const targetCount = isSessionMode
+    ? SESSION_MAX_MATCHES
+    : isWeekMode || isTimeMode
+      ? 500
+      : Math.max(1, Math.min(200, Math.floor(rawTarget || 20)))
   const anchor = players.find((p) => p.source === 'self') ?? players[0]
 
   // 计算 SGP tag：单队列直接下推给接口提速；海斗模式仅当只有一个 KIWI 队列时直接下推
@@ -929,7 +938,7 @@ export async function querySquadSharedDamage(options: SquadQueryOptions): Promis
 
   return {
     players,
-    queryMode: isWeekMode ? 'week' : isTimeMode ? 'time' : 'count',
+    queryMode: isSessionMode ? 'session' : isWeekMode ? 'week' : isTimeMode ? 'time' : 'count',
     timeRange: isTimeMode ? timeRange : undefined,
     weekRange: isWeekMode ? weekRange : undefined,
     queueFilter,
@@ -978,11 +987,13 @@ export function buildSquadHtmlReport(result: SquadDamageResult): string {
 
   const scopeLabel = result.customScopeLabel
     ? `${result.customScopeLabel} · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
-    : result.queryMode === 'week' && result.weekRange
-      ? `自然周 ${result.weekRange.label} · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
-      : result.queryMode === 'time' && result.timeRange
-        ? `${result.timeRange.label} · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
-        : `${modeLabel} · 最近 ${result.matches.length} 场共同对局（共扫描 ${result.scannedGames} 局）`
+    : result.queryMode === 'session'
+      ? `近期开黑车次 · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
+      : result.queryMode === 'week' && result.weekRange
+        ? `自然周 ${result.weekRange.label} · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
+        : result.queryMode === 'time' && result.timeRange
+          ? `${result.timeRange.label} · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
+          : `${modeLabel} · 最近 ${result.matches.length} 场共同对局（共扫描 ${result.scannedGames} 局）`
 
   const summaryRows = result.summaries
     .map((s, idx) => {

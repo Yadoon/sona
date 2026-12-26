@@ -4,7 +4,7 @@ import { logger } from '@/index'
 import { lcu } from '@/lib/lcu'
 import { store } from '@/lib/store'
 import { getShellEnv } from '@/lib/shell-env'
-import { MANUAL_UPDATE_REQUIRED_STORE_KEY } from '@/shell/contract'
+import { MANUAL_UPDATE_REQUIRED_STORE_KEY, type HotUpdateDownloadResult } from '@/shell/contract'
 
 export interface UpdateInfo {
   currentVersion: string
@@ -23,10 +23,15 @@ interface GithubReleaseResponse {
   published_at?: string
 }
 
+export type HotUpdateUiStatus = 'idle' | 'downloading' | 'downloaded' | 'error' | 'shell-too-old'
+
 export interface UpdateState {
   status: 'idle' | 'checking' | 'available' | 'latest' | 'error'
   info: UpdateInfo | null
   error: string
+  hotUpdateStatus: HotUpdateUiStatus
+  hotUpdateError: string
+  downloadedVersion: string
 }
 
 const RELEASE_PAGE_URL = 'https://github.com/Yadoon/sona/releases'
@@ -40,6 +45,9 @@ let state: UpdateState = {
   status: 'idle',
   info: null,
   error: '',
+  hotUpdateStatus: 'idle',
+  hotUpdateError: '',
+  downloadedVersion: '',
 }
 let inFlight: Promise<UpdateState> | null = null
 let notifiedVersion = ''
@@ -150,10 +158,25 @@ export function getReleasePageUrl(): string {
   return RELEASE_PAGE_URL
 }
 
+export function canUseHotUpdate(latestVersion?: string): boolean {
+  const env = getShellEnv()
+  if (!env?.downloadHotUpdate || !store.get('dynamicCoreUpdate')) return false
+  const manualVersion = DataStore.get<string>(MANUAL_UPDATE_REQUIRED_STORE_KEY)
+  if (manualVersion && latestVersion && compareVersion(latestVersion, normalizeVersion(manualVersion)) >= 0) {
+    return false
+  }
+  return true
+}
+
 export function checkForUpdates(): Promise<UpdateState> {
   if (inFlight) return inFlight
 
-  setState({ status: 'checking', info: null, error: '' })
+  setState({
+    ...state,
+    status: 'checking',
+    info: null,
+    error: '',
+  })
 
   inFlight = fetchLatestRelease()
     .then((release) => {
@@ -164,29 +187,42 @@ export function checkForUpdates(): Promise<UpdateState> {
         store.set('skippedUpdateVersion', null)
       }
 
-      if (isHandledByDynamicUpdate(latestVersion)) {
-        const next: UpdateState = { status: 'latest', info: null, error: '' }
-        setState(next)
-        logger.info('[Update] 新版本 %s 由热更新在后台下载，不再提示手动更新。', latestVersion)
-        return next
-      }
-
       if (!latestVersion || compareVersion(latestVersion, currentVersion) <= 0) {
-        const next: UpdateState = { status: 'latest', info: null, error: '' }
+        const next: UpdateState = {
+          status: 'latest',
+          info: null,
+          error: '',
+          hotUpdateStatus: 'idle',
+          hotUpdateError: '',
+          downloadedVersion: '',
+        }
         setState(next)
         return next
       }
 
       if (latestVersion === skippedVersion) {
-        const next: UpdateState = { status: 'latest', info: null, error: '' }
+        const next: UpdateState = {
+          status: 'latest',
+          info: null,
+          error: '',
+          hotUpdateStatus: 'idle',
+          hotUpdateError: '',
+          downloadedVersion: '',
+        }
         setState(next)
         logger.info('[Update] 已跳过版本 %s，本次不再提示。', latestVersion)
         return next
       }
 
+      const savedVersion = normalizeVersion(getShellEnv()?.getSavedCoreVersion?.() ?? '')
+      const alreadyDownloaded = Boolean(savedVersion && compareVersion(savedVersion, latestVersion) >= 0)
+
       const next: UpdateState = {
         status: 'available',
         error: '',
+        hotUpdateStatus: alreadyDownloaded ? 'downloaded' : 'idle',
+        hotUpdateError: '',
+        downloadedVersion: alreadyDownloaded ? savedVersion : '',
         info: {
           currentVersion,
           latestVersion,
@@ -197,13 +233,20 @@ export function checkForUpdates(): Promise<UpdateState> {
         },
       }
       setState(next)
-      logger.info('[Update] 检测到新版本: %s -> %s', currentVersion, latestVersion)
-      notifyUpdateAvailable(currentVersion, latestVersion)
+      logger.info('[Update] 检测到新版本: %s -> %s%s', currentVersion, latestVersion, alreadyDownloaded ? '（已下载待重启）' : '')
+      if (!alreadyDownloaded) {
+        notifyUpdateAvailable(currentVersion, latestVersion)
+      }
       return next
     })
     .catch((err) => {
       const message = err instanceof Error ? err.message : String(err)
-      const next: UpdateState = { status: 'error', info: null, error: message }
+      const next: UpdateState = {
+        ...state,
+        status: 'error',
+        info: null,
+        error: message,
+      }
       setState(next)
       logger.warn('[Update] 检查更新失败:', err)
       return next
@@ -215,14 +258,63 @@ export function checkForUpdates(): Promise<UpdateState> {
   return inFlight
 }
 
-/**
- * 运行在壳上且开启了热更新时，新版本由壳在后台下载，不需要提示用户手动下载；
- * 只有新版本要求更高的壳接口（壳写入了 MANUAL_UPDATE_REQUIRED_STORE_KEY）时才照常提示。
- */
-function isHandledByDynamicUpdate(latestVersion: string): boolean {
-  if (!getShellEnv() || !store.get('dynamicCoreUpdate')) return false
-  const manualVersion = DataStore.get<string>(MANUAL_UPDATE_REQUIRED_STORE_KEY)
-  return !manualVersion || compareVersion(latestVersion, normalizeVersion(manualVersion)) < 0
+export async function triggerHotUpdate(): Promise<HotUpdateDownloadResult> {
+  const env = getShellEnv()
+  if (!env?.downloadHotUpdate || !store.get('dynamicCoreUpdate')) {
+    return { status: 'disabled', error: '当前环境不支持热更新或已在设置中关闭。' }
+  }
+
+  setState({
+    ...state,
+    hotUpdateStatus: 'downloading',
+    hotUpdateError: '',
+  })
+
+  try {
+    const res = await env.downloadHotUpdate()
+    if (res.status === 'downloaded' || res.status === 'latest') {
+      const ver = normalizeVersion(res.version || state.info?.latestVersion || '')
+      setState({
+        ...state,
+        hotUpdateStatus: 'downloaded',
+        hotUpdateError: '',
+        downloadedVersion: ver,
+      })
+    } else if (res.status === 'shell-too-old') {
+      setState({
+        ...state,
+        hotUpdateStatus: 'shell-too-old',
+        hotUpdateError: '该版本需要更新插件外壳，请手动下载安装包覆盖安装。',
+      })
+    } else if (res.status === 'blocked') {
+      setState({
+        ...state,
+        hotUpdateStatus: 'error',
+        hotUpdateError: '该版本此前启动异常已被自动跳过，请手动下载安装包。',
+      })
+    } else if (res.status === 'disabled') {
+      setState({
+        ...state,
+        hotUpdateStatus: 'error',
+        hotUpdateError: '热更新已在设置中关闭。',
+      })
+    } else {
+      setState({
+        ...state,
+        hotUpdateStatus: 'error',
+        hotUpdateError: res.error || '下载热更新失败，请稍后重试或手动下载。',
+      })
+    }
+    return res
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    setState({
+      ...state,
+      hotUpdateStatus: 'error',
+      hotUpdateError: message,
+    })
+    return { status: 'failed', error: message }
+  }
 }
 
 export function skipUpdateVersion(version: string): UpdateState {
@@ -233,7 +325,14 @@ export function skipUpdateVersion(version: string): UpdateState {
   notifiedVersion = normalizedVersion
 
   if (state.info?.latestVersion === normalizedVersion) {
-    setState({ status: 'latest', info: null, error: '' })
+    setState({
+      status: 'latest',
+      info: null,
+      error: '',
+      hotUpdateStatus: 'idle',
+      hotUpdateError: '',
+      downloadedVersion: '',
+    })
   } else {
     emit()
   }
@@ -251,10 +350,11 @@ function notifyUpdateAvailable(currentVersion: string, latestVersion: string) {
   if (notifiedVersion === latestVersion) return
   notifiedVersion = latestVersion
 
-  void lcu.sendNotification(
-    '检测到 Sona 新版本',
-    `${currentVersion} → ${latestVersion}，打开 Sona 面板查看更新内容。`,
-  ).catch((err) => {
+  const body = canUseHotUpdate(latestVersion)
+    ? `${currentVersion} → ${latestVersion}，可在弹窗或 Sona 更新页确认后一键热更新。`
+    : `${currentVersion} → ${latestVersion}，打开 Sona 面板查看更新内容。`
+
+  void lcu.sendNotification('检测到 Sona 新版本', body).catch((err) => {
     notifiedVersion = ''
     logger.warn('[Update] 发送更新通知失败:', err)
   })

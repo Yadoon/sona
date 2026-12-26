@@ -17,6 +17,7 @@ import { HomeIcon, GamepadIcon, PaletteIcon, SettingsIcon, InfoIcon, BugIcon, Za
 import { StoreAssistantPage } from '@/components/ui/StoreAssistantModal'
 import { SquadDamagePage } from '@/components/pages/SquadDamagePage'
 import { StoreBuyerFloatingPill } from '@/components/ui/StoreBuyerFloatingPill'
+import { UpdatePromptModal } from '@/components/ui/UpdatePromptModal'
 import { onModalVisibilityChange, isModalVisible, openModal, closeModal } from '@/lib/modal'
 import { lcu, type RewardsGrant } from '@/lib/lcu'
 import { getDaojuSession, refreshDaojuFreeChest, subscribeDaojuSession } from '@/lib/features/store-buyer'
@@ -90,6 +91,8 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(store.get('sidebarCollapsed'))
   const [devMode, setDevMode] = useState(store.get('developerMode'))
   const [updateState, setUpdateState] = useState<UpdateState>(() => getUpdateState())
+  const [promptOpen, setPromptOpen] = useState(false)
+  const [dismissedPromptVersion, setDismissedPromptVersion] = useState('')
   const [pendingGrantsCount, setPendingGrantsCount] = useState(0)
   const [freeChestLeft, setFreeChestLeft] = useState(() => getDaojuSession().freeChestLeft ?? 0)
 
@@ -121,8 +124,19 @@ export function App() {
       if (state.status !== 'available' && activePageId === 'update') {
         setActivePageId('home')
       }
+      if (
+        state.status === 'available'
+        && state.info
+        && state.hotUpdateStatus === 'idle'
+        && dismissedPromptVersion !== state.info.latestVersion
+      ) {
+        setPromptOpen(true)
+      }
+      if (state.status !== 'available') {
+        setPromptOpen(false)
+      }
     })
-  }, [activePageId])
+  }, [activePageId, dismissedPromptVersion])
 
   // 监听待领取奖励数量（通行证 PENDING_SELECTION + 商城免费宝箱），用于侧边栏红点提醒
   useEffect(() => {
@@ -230,6 +244,16 @@ export function App() {
         onOpenDetails={() => {
           openModal()
           setActivePageId('store')
+        }}
+      />
+      <UpdatePromptModal
+        open={promptOpen && Boolean(updateState.info) && !(visible && activePageId === 'update')}
+        updateState={updateState}
+        onDismiss={() => {
+          setPromptOpen(false)
+          if (updateState.info?.latestVersion) {
+            setDismissedPromptVersion(updateState.info.latestVersion)
+          }
         }}
       />
     </>

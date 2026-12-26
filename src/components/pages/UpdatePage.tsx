@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react'
 import { SonaButton } from '@/components/ui/SonaButton'
-import { checkForUpdates, getReleasePageUrl, getUpdateState, onUpdateStateChange, skipUpdateVersion, type UpdateState } from '@/lib/update-checker'
+import {
+  canUseHotUpdate,
+  checkForUpdates,
+  getReleasePageUrl,
+  getUpdateState,
+  onUpdateStateChange,
+  skipUpdateVersion,
+  triggerHotUpdate,
+  type UpdateState,
+} from '@/lib/update-checker'
 import { useI18n } from '@/i18n'
 import '@/styles/UpdatePage.css'
 
@@ -57,8 +66,32 @@ export function UpdatePage() {
           <div className="sona-update-download">
             <h3>{t('update.downloadTitle')}</h3>
             <p>{t('update.downloadDescription')}</p>
+            {updateState.hotUpdateStatus === 'downloaded' && (
+              <p style={{ color: '#00d084', fontWeight: 600 }}>
+                ✅ v{updateState.downloadedVersion || info.latestVersion} 已下载完成，按 Ctrl+Enter 重启客户端即可生效。
+              </p>
+            )}
+            {updateState.hotUpdateError && (
+              <p style={{ color: '#ff6b81' }}>⚠️ {updateState.hotUpdateError}</p>
+            )}
             <div className="sona-update-actions">
-              <SonaButton variant="primary" onClick={() => openUrl(info.releaseUrl || getReleasePageUrl())}>
+              {canUseHotUpdate(info.latestVersion) && updateState.hotUpdateStatus !== 'shell-too-old' && (
+                <SonaButton
+                  variant="primary"
+                  disabled={updateState.hotUpdateStatus === 'downloading' || updateState.hotUpdateStatus === 'downloaded'}
+                  onClick={() => { void triggerHotUpdate() }}
+                >
+                  {updateState.hotUpdateStatus === 'downloading'
+                    ? '正在下载热更新...'
+                    : updateState.hotUpdateStatus === 'downloaded'
+                      ? '已下载（按 Ctrl+Enter 重启生效）'
+                      : `立即热更新 (v${info.latestVersion})`}
+                </SonaButton>
+              )}
+              <SonaButton
+                variant={canUseHotUpdate(info.latestVersion) && updateState.hotUpdateStatus !== 'shell-too-old' ? 'secondary' : 'primary'}
+                onClick={() => openUrl(info.releaseUrl || getReleasePageUrl())}
+              >
                 {t('update.openRelease')}
               </SonaButton>
               <SonaButton onClick={() => openUrl(GROUP_FILE_URL)} disabled={!GROUP_FILE_URL}>
