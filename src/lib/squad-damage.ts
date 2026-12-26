@@ -49,7 +49,15 @@ export interface SquadPreset {
 }
 
 export type SquadQueueFilter = 'all' | 'kiwi' | number
-export type SquadQueryMode = 'count' | 'week'
+export type SquadQueryMode = 'count' | 'time' | 'week'
+export type SquadTimePreset = 'today' | '12h' | '24h' | 'custom'
+
+export interface SquadTimeRange {
+  preset: SquadTimePreset
+  startMs: number
+  endMs: number
+  label: string
+}
 
 export interface SquadWeekRange {
   weekOffset: number
@@ -59,13 +67,26 @@ export interface SquadWeekRange {
   shortRange: string
 }
 
+export interface SquadSession {
+  index: number
+  id: string
+  title: string
+  timeRangeLabel: string
+  startMs: number
+  endMs: number
+  matches: SquadMatchRecord[]
+  gapToOlderMs: number | null
+}
+
 export interface SquadQueryOptions {
   /** 需要同时在对局中出现的所有成员（至少 2 人） */
   players: SquadPlayer[]
-  /** 查询模式：count=按指定局数；week=按中国日历自然周（周一~周日） */
+  /** 查询模式：count=按指定局数；time=按时间范围；week=按中国日历自然周（周一~周日） */
   queryMode?: SquadQueryMode
   /** 目标收集的共同对局数量（queryMode='count' 时有效，1 - 200） */
   targetCount: number
+  /** 时间范围（queryMode='time' 时有效） */
+  timeRange?: SquadTimeRange
   /** 自然周范围（queryMode='week' 时有效） */
   weekRange?: SquadWeekRange
   /** 队列筛选：all=全部模式，kiwi=海克斯大乱斗，或具体 queueId */
@@ -146,7 +167,9 @@ export interface SquadPlayerSummary {
 export interface SquadDamageResult {
   players: SquadPlayer[]
   queryMode: SquadQueryMode
+  timeRange?: SquadTimeRange
   weekRange?: SquadWeekRange
+  customScopeLabel?: string
   queueFilter: SquadQueueFilter
   targetCount: number
   scannedGames: number
@@ -155,6 +178,238 @@ export interface SquadDamageResult {
   matches: SquadMatchRecord[]
   summaries: SquadPlayerSummary[]
   generatedAt: number
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function formatShortDateTime(ms: number, nowMs = Date.now()): string {
+  const d = new Date(ms)
+  const now = new Date(nowMs)
+  const sameDay =
+    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  const timeStr = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  if (sameDay) return `今天 ${timeStr}`
+
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  const isYesterday =
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate()
+  if (isYesterday) return `昨天 ${timeStr}`
+
+  if (d.getFullYear() !== now.getFullYear()) {
+    return `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${timeStr}`
+  }
+  return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${timeStr}`
+}
+
+/**
+ * 构造按时间查询的范围（今天 / 最近12小时 / 最近24小时 / 自定义时间段）
+ */
+export function getSquadTimeRange(
+  preset: SquadTimePreset,
+  customStartMs?: number,
+  customEndMs?: number,
+  nowMs = Date.now(),
+): SquadTimeRange {
+  const now = new Date(nowMs)
+
+  if (preset === 'today') {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime()
+    return {
+      preset,
+      startMs: start,
+      endMs: nowMs,
+      label: `今天 (${pad2(now.getMonth() + 1)}/${pad2(now.getDate())} 00:00 ~ 现在)`,
+    }
+  }
+
+  if (preset === '12h') {
+    const startMs = nowMs - 12 * 3600_000
+    return {
+      preset,
+      startMs,
+      endMs: nowMs,
+      label: `最近 12 小时 (${formatShortDateTime(startMs, nowMs)} ~ 现在)`,
+    }
+  }
+
+  if (preset === '24h') {
+    const startMs = nowMs - 24 * 3600_000
+    return {
+      preset,
+      startMs,
+      endMs: nowMs,
+      label: `最近 24 小时 (${formatShortDateTime(startMs, nowMs)} ~ 现在)`,
+    }
+  }
+
+  const startMs = Number.isFinite(customStartMs) ? (customStartMs as number) : nowMs - 12 * 3600_000
+  const endMs = Number.isFinite(customEndMs) ? (customEndMs as number) : nowMs
+  const normalizedStart = Math.min(startMs, endMs)
+  const normalizedEnd = Math.max(startMs, endMs)
+  return {
+    preset: 'custom',
+    startMs: normalizedStart,
+    endMs: normalizedEnd,
+    label: `自定义 (${formatShortDateTime(normalizedStart, nowMs)} ~ ${formatShortDateTime(normalizedEnd, nowMs)})`,
+  }
+}
+
+/**
+ * 将时间间隔（毫秒）格式化为人类可读文本，如「1小时35分」「2天3小时」
+ */
+export function formatGapDuration(gapMs: number): string {
+  const totalMinutes = Math.max(1, Math.round(gapMs / 60_000))
+  const days = Math.floor(totalMinutes / (60 * 24))
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+  const mins = totalMinutes % 60
+
+  if (days > 0) {
+    return hours > 0 ? `${days}天${hours}小时` : `${days}天`
+  }
+  if (hours > 0) {
+    return mins > 0 ? `${hours}小时${mins}分` : `${hours}小时`
+  }
+  return `${mins}分钟`
+}
+
+function formatSessionTimeRange(startMs: number, endMs: number, nowMs = Date.now()): string {
+  if (!startMs) return ''
+  const s = new Date(startMs)
+  const e = new Date(endMs || startMs)
+  const sameDay = s.getFullYear() === e.getFullYear() && s.getMonth() === e.getMonth() && s.getDate() === e.getDate()
+  const startText = formatShortDateTime(startMs, nowMs)
+  if (sameDay) {
+    return `${startText} ~ ${pad2(e.getHours())}:${pad2(e.getMinutes())}`
+  }
+  return `${startText} ~ ${formatShortDateTime(endMs, nowMs)}`
+}
+
+/**
+ * 按相邻对局的休息间隔自动切分为多个「开黑车次（Session）」
+ * @param matches 共同对局列表（倒序：最新在前）
+ * @param gapMinutes 判定为新开一车的间隔阈值（分钟，默认 90 分钟）
+ */
+export function splitMatchesIntoSessions(matches: SquadMatchRecord[], gapMinutes = 90): SquadSession[] {
+  if (matches.length === 0) return []
+
+  const sorted = [...matches].sort((a, b) => b.gameCreation - a.gameCreation)
+  const thresholdMs = Math.max(1, gapMinutes) * 60_000
+
+  const groups: Array<{ matches: SquadMatchRecord[]; gapToOlderMs: number | null }> = []
+  let current: SquadMatchRecord[] = [sorted[0]]
+
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const newer = sorted[i]
+    const older = sorted[i + 1]
+    const olderEndMs = older.gameCreation + Math.max(0, older.durationSec) * 1000
+    const gapMs = Math.max(0, newer.gameCreation - olderEndMs)
+
+    if (gapMs >= thresholdMs) {
+      groups.push({ matches: current, gapToOlderMs: gapMs })
+      current = [older]
+    } else {
+      current.push(older)
+    }
+  }
+  groups.push({ matches: current, gapToOlderMs: null })
+
+  const nowMs = Date.now()
+  return groups.map((group, index) => {
+    const newest = group.matches[0]
+    const oldest = group.matches[group.matches.length - 1]
+    const startMs = oldest.gameCreation
+    const endMs = newest.gameCreation + Math.max(0, newest.durationSec) * 1000
+    return {
+      index,
+      id: `${newest.gameId}-${oldest.gameId}`,
+      title: index === 0 ? '最近一车' : `第 ${index + 1} 车`,
+      timeRangeLabel: formatSessionTimeRange(startMs, endMs, nowMs),
+      startMs,
+      endMs,
+      matches: group.matches,
+      gapToOlderMs: group.gapToOlderMs,
+    }
+  })
+}
+
+/**
+ * 纯函数：根据玩家列表与目标对局子集汇总伤害榜单（用于前端切换车次时零请求实时重算）
+ */
+export function summarizeSquadMatches(players: SquadPlayer[], matches: SquadMatchRecord[]): SquadPlayerSummary[] {
+  const aggMap = new Map<string, SquadPlayerSummary>()
+  for (const p of players) {
+    aggMap.set(p.puuid.toLowerCase(), {
+      puuid: p.puuid,
+      displayName: p.displayName,
+      games: 0,
+      wins: 0,
+      winRate: 0,
+      totalDamage: 0,
+      avgDamage: 0,
+      maxDamage: 0,
+      maxDamageChampionId: 0,
+      maxDamageGameId: 0,
+      minDamage: Number.MAX_SAFE_INTEGER,
+      minDamageChampionId: 0,
+      minDamageGameId: 0,
+      avgDamageShare: 0,
+      avgDpm: 0,
+      highestCount: 0,
+      lowestCount: 0,
+      totalKills: 0,
+      totalDeaths: 0,
+      totalAssists: 0,
+      kda: 0,
+    })
+  }
+
+  for (const match of matches) {
+    for (const stat of match.players) {
+      const acc = aggMap.get(stat.puuid.toLowerCase())
+      if (!acc) continue
+      acc.games += 1
+      if (stat.win) acc.wins += 1
+      acc.totalDamage += stat.damage
+      acc.avgDamageShare += stat.teamDamageShare
+      acc.avgDpm += stat.dpm
+      if (stat.isHighestInSquad) acc.highestCount += 1
+      if (stat.isLowestInSquad) acc.lowestCount += 1
+      if (stat.damage >= acc.maxDamage) {
+        acc.maxDamage = stat.damage
+        acc.maxDamageChampionId = stat.championId
+        acc.maxDamageGameId = match.gameId
+      }
+      if (stat.damage < acc.minDamage) {
+        acc.minDamage = stat.damage
+        acc.minDamageChampionId = stat.championId
+        acc.minDamageGameId = match.gameId
+      }
+      acc.totalKills += stat.kills
+      acc.totalDeaths += stat.deaths
+      acc.totalAssists += stat.assists
+    }
+  }
+
+  const summaries: SquadPlayerSummary[] = Array.from(aggMap.values()).map((acc) => {
+    if (acc.games === 0) {
+      return { ...acc, minDamage: 0 }
+    }
+    return {
+      ...acc,
+      winRate: acc.wins / acc.games,
+      avgDamage: Math.round(acc.totalDamage / acc.games),
+      avgDamageShare: acc.avgDamageShare / acc.games,
+      avgDpm: Math.round(acc.avgDpm / acc.games),
+      kda: (acc.totalKills + acc.totalAssists) / Math.max(acc.totalDeaths, 1),
+    }
+  })
+
+  summaries.sort((a, b) => b.avgDamage - a.avgDamage || b.totalDamage - a.totalDamage)
+  return summaries
 }
 
 /**
@@ -488,6 +743,7 @@ export async function querySquadSharedDamage(options: SquadQueryOptions): Promis
     players,
     queryMode = 'count',
     targetCount: rawTarget,
+    timeRange,
     weekRange,
     queueFilter,
     sameTeamOnly = false,
@@ -501,7 +757,10 @@ export async function querySquadSharedDamage(options: SquadQueryOptions): Promis
   }
 
   const isWeekMode = queryMode === 'week' && Boolean(weekRange)
-  const targetCount = isWeekMode ? 500 : Math.max(1, Math.min(200, Math.floor(rawTarget || 10)))
+  const isTimeMode = queryMode === 'time' && Boolean(timeRange)
+  const activeRange = isWeekMode ? weekRange : isTimeMode ? timeRange : undefined
+  const isRangeMode = Boolean(activeRange)
+  const targetCount = isRangeMode ? 500 : Math.max(1, Math.min(200, Math.floor(rawTarget || 10)))
   const anchor = players.find((p) => p.source === 'self') ?? players[0]
 
   // 计算 SGP tag：单队列直接下推给接口提速；海斗模式仅当只有一个 KIWI 队列时直接下推
@@ -554,8 +813,8 @@ export async function querySquadSharedDamage(options: SquadQueryOptions): Promis
       if (json.gameCreation > 0 && json.gameCreation < minBatchTime) {
         minBatchTime = json.gameCreation
       }
-      if (isWeekMode && weekRange) {
-        if (json.gameCreation > weekRange.endMs || json.gameCreation < weekRange.startMs) {
+      if (activeRange) {
+        if (json.gameCreation > activeRange.endMs || json.gameCreation < activeRange.startMs) {
           continue
         }
       }
@@ -659,87 +918,19 @@ export async function querySquadSharedDamage(options: SquadQueryOptions): Promis
       break
     }
 
-    // 自然周模式下，若本页最老的对局已早于周一零点 1 小时以上，说明该周已全部扫完，直接结束翻页
-    if (isWeekMode && weekRange && minBatchTime < weekRange.startMs - 3600_000) {
+    // 时间范围 / 自然周模式下，若本页最老的对局已早于起始时间 1 小时以上，说明范围内已全部扫完，直接结束翻页
+    if (activeRange && minBatchTime < activeRange.startMs - 3600_000) {
       reachedEnd = true
       break
     }
   }
 
-  // 按每位玩家汇总所有命中场次的伤害表现
-  const aggMap = new Map<string, SquadPlayerSummary>()
-  for (const p of players) {
-    aggMap.set(p.puuid.toLowerCase(), {
-      puuid: p.puuid,
-      displayName: p.displayName,
-      games: 0,
-      wins: 0,
-      winRate: 0,
-      totalDamage: 0,
-      avgDamage: 0,
-      maxDamage: 0,
-      maxDamageChampionId: 0,
-      maxDamageGameId: 0,
-      minDamage: Number.MAX_SAFE_INTEGER,
-      minDamageChampionId: 0,
-      minDamageGameId: 0,
-      avgDamageShare: 0,
-      avgDpm: 0,
-      highestCount: 0,
-      lowestCount: 0,
-      totalKills: 0,
-      totalDeaths: 0,
-      totalAssists: 0,
-      kda: 0,
-    })
-  }
-
-  for (const match of matches) {
-    for (const stat of match.players) {
-      const acc = aggMap.get(stat.puuid.toLowerCase())
-      if (!acc) continue
-      acc.games += 1
-      if (stat.win) acc.wins += 1
-      acc.totalDamage += stat.damage
-      acc.avgDamageShare += stat.teamDamageShare
-      acc.avgDpm += stat.dpm
-      if (stat.isHighestInSquad) acc.highestCount += 1
-      if (stat.isLowestInSquad) acc.lowestCount += 1
-      if (stat.damage >= acc.maxDamage) {
-        acc.maxDamage = stat.damage
-        acc.maxDamageChampionId = stat.championId
-        acc.maxDamageGameId = match.gameId
-      }
-      if (stat.damage < acc.minDamage) {
-        acc.minDamage = stat.damage
-        acc.minDamageChampionId = stat.championId
-        acc.minDamageGameId = match.gameId
-      }
-      acc.totalKills += stat.kills
-      acc.totalDeaths += stat.deaths
-      acc.totalAssists += stat.assists
-    }
-  }
-
-  const summaries: SquadPlayerSummary[] = Array.from(aggMap.values()).map((acc) => {
-    if (acc.games === 0) {
-      return { ...acc, minDamage: 0 }
-    }
-    return {
-      ...acc,
-      winRate: acc.wins / acc.games,
-      avgDamage: Math.round(acc.totalDamage / acc.games),
-      avgDamageShare: acc.avgDamageShare / acc.games,
-      avgDpm: Math.round(acc.avgDpm / acc.games),
-      kda: (acc.totalKills + acc.totalAssists) / Math.max(acc.totalDeaths, 1),
-    }
-  })
-
-  summaries.sort((a, b) => b.avgDamage - a.avgDamage || b.totalDamage - a.totalDamage)
+  const summaries = summarizeSquadMatches(players, matches)
 
   return {
     players,
-    queryMode: isWeekMode ? 'week' : 'count',
+    queryMode: isWeekMode ? 'week' : isTimeMode ? 'time' : 'count',
+    timeRange: isTimeMode ? timeRange : undefined,
     weekRange: isWeekMode ? weekRange : undefined,
     queueFilter,
     targetCount,
@@ -785,10 +976,13 @@ export function buildSquadHtmlReport(result: SquadDamageResult): string {
         ? '海克斯大乱斗'
         : getQueueName(result.queueFilter)
 
-  const scopeLabel =
-    result.queryMode === 'week' && result.weekRange
+  const scopeLabel = result.customScopeLabel
+    ? `${result.customScopeLabel} · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
+    : result.queryMode === 'week' && result.weekRange
       ? `自然周 ${result.weekRange.label} · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
-      : `${modeLabel} · 最近 ${result.matches.length} 场共同对局（共扫描 ${result.scannedGames} 局）`
+      : result.queryMode === 'time' && result.timeRange
+        ? `${result.timeRange.label} · ${modeLabel} · 共 ${result.matches.length} 场共同对局`
+        : `${modeLabel} · 最近 ${result.matches.length} 场共同对局（共扫描 ${result.scannedGames} 局）`
 
   const summaryRows = result.summaries
     .map((s, idx) => {

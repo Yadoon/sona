@@ -156,6 +156,9 @@ function penguBuild(): Plugin {
         write: false,
         define: {
           __PLUGIN_VERSION__: JSON.stringify(pkg.version),
+          __SHELL_HOT_UPDATE__: JSON.stringify(
+            process.env.SONA_CI_BUILD === '1' || process.env.SONA_HOT_UPDATE === '1',
+          ),
         },
       })
       const shell = shellResult.outputFiles[0].text

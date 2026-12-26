@@ -5,12 +5,16 @@ import { MatchDetailModal } from '@/components/ui/MatchDetailModal'
 import { getChampIcon } from '@/lib/assets'
 import {
   downloadSquadHtmlReport,
+  formatGapDuration,
   getCnNaturalWeekRange,
+  getSquadTimeRange,
   loadRecentSquadPresets,
   loadSquadCandidates,
   lookupSquadPlayerByRiotId,
   querySquadSharedDamage,
   saveRecentSquadPreset,
+  splitMatchesIntoSessions,
+  summarizeSquadMatches,
   type SquadDamageResult,
   type SquadGroupInfo,
   type SquadPlayer,
@@ -18,12 +22,37 @@ import {
   type SquadQueryMode,
   type SquadQueueFilter,
   type SquadScanProgress,
+  type SquadTimePreset,
 } from '@/lib/squad-damage'
 import '@/styles/SquadDamagePage.css'
 
 type SummarySortKey = 'avgDamage' | 'totalDamage' | 'avgShare' | 'lowestCount'
 
 const COUNT_PRESETS = [5, 10, 20, 30, 50]
+const TIME_PRESETS: Array<{ value: SquadTimePreset; label: string }> = [
+  { value: 'today', label: '今天' },
+  { value: '12h', label: '最近 12h' },
+  { value: '24h', label: '最近 24h' },
+  { value: 'custom', label: '自定义' },
+]
+const SESSION_GAP_OPTIONS: Array<{ minutes: number; label: string }> = [
+  { minutes: 60, label: '1h' },
+  { minutes: 90, label: '1.5h' },
+  { minutes: 120, label: '2h' },
+  { minutes: 240, label: '4h' },
+]
+
+function toDateTimeLocalValue(ms: number): string {
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function parseDateTimeLocalValue(value: string): number | null {
+  if (!value) return null
+  const ms = new Date(value).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
 
 function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60)
@@ -60,11 +89,20 @@ export function SquadDamagePage() {
   const [manualError, setManualError] = useState('')
 
   const [queryMode, setQueryMode] = useState<SquadQueryMode>('count')
+  const [timePreset, setTimePreset] = useState<SquadTimePreset>('today')
+  const [customStartInput, setCustomStartInput] = useState(() => {
+    const now = Date.now()
+    return toDateTimeLocalValue(now - 12 * 3600_000)
+  })
+  const [customEndInput, setCustomEndInput] = useState(() => toDateTimeLocalValue(Date.now()))
   const [weekOffset, setWeekOffset] = useState(0)
   const [targetCountInput, setTargetCountInput] = useState('10')
   const [queueFilter, setQueueFilter] = useState<SquadQueueFilter>('all')
   const [sameTeamOnly, setSameTeamOnly] = useState(false)
   const [excludeRemake, setExcludeRemake] = useState(true)
+
+  const [sessionGapMinutes, setSessionGapMinutes] = useState(90)
+  const [selectedSessionIds, setSelectedSessionIds] = useState<string[] | null>(null)
 
   const [querying, setQuerying] = useState(false)
   const [progress, setProgress] = useState<SquadScanProgress | null>(null)
@@ -167,6 +205,20 @@ export function SquadDamagePage() {
     const mode = overrideMode ?? queryMode
     const offset = overrideWeekOffset ?? weekOffset
     const weekRange = mode === 'week' ? getCnNaturalWeekRange(offset) : undefined
+    let timeRange = undefined
+    if (mode === 'time') {
+      if (timePreset === 'custom') {
+        const startMs = parseDateTimeLocalValue(customStartInput)
+        const endMs = parseDateTimeLocalValue(customEndInput)
+        if (startMs === null || endMs === null) {
+          setQueryError('请选择有效的开始和结束时间')
+          return
+        }
+        timeRange = getSquadTimeRange('custom', startMs, endMs)
+      } else {
+        timeRange = getSquadTimeRange(timePreset)
+      }
+    }
     const parsedCount = Math.max(1, Math.min(200, Number.parseInt(targetCountInput, 10) || 10))
     if (mode === 'count') {
       setTargetCountInput(String(parsedCount))
@@ -178,7 +230,7 @@ export function SquadDamagePage() {
       pages: 0,
       scannedGames: 0,
       matchedGames: 0,
-      targetCount: mode === 'week' ? 0 : parsedCount,
+      targetCount: mode === 'count' ? parsedCount : 0,
     })
 
     const controller = new AbortController()
@@ -189,6 +241,7 @@ export function SquadDamagePage() {
         players: selectedPlayers,
         queryMode: mode,
         targetCount: parsedCount,
+        timeRange,
         weekRange,
         queueFilter,
         sameTeamOnly,
@@ -197,6 +250,7 @@ export function SquadDamagePage() {
         onProgress: setProgress,
       })
       setResult(data)
+      setSelectedSessionIds(null)
       if (data.matches.length > 0) {
         setPickerOpen(false)
         setPresets(saveRecentSquadPreset(selectedPlayers))
@@ -227,10 +281,71 @@ export function SquadDamagePage() {
     }
   }
 
+  const sessions = useMemo(() => {
+    if (!result || result.matches.length === 0) return []
+    return splitMatchesIntoSessions(result.matches, sessionGapMinutes)
+  }, [result, sessionGapMinutes])
+
+  const activeSessions = useMemo(() => {
+    if (sessions.length === 0) return []
+    if (!selectedSessionIds || selectedSessionIds.length === 0) return sessions
+    const idSet = new Set(selectedSessionIds)
+    const filtered = sessions.filter((s) => idSet.has(s.id))
+    return filtered.length > 0 ? filtered : sessions
+  }, [sessions, selectedSessionIds])
+
+  const isFilteredBySession = selectedSessionIds !== null && activeSessions.length < sessions.length
+
+  const activeMatches = useMemo(() => activeSessions.flatMap((s) => s.matches), [activeSessions])
+
+  const activeSummaries = useMemo(() => {
+    if (!result) return []
+    if (!isFilteredBySession) return result.summaries
+    return summarizeSquadMatches(result.players, activeMatches)
+  }, [result, isFilteredBySession, activeMatches])
+
+  const activeScopeSummaryLabel = useMemo(() => {
+    if (!isFilteredBySession) return ''
+    if (activeSessions.length === 1) {
+      const only = activeSessions[0]
+      return `${only.title} (${only.timeRangeLabel})`
+    }
+    return `已合并 ${activeSessions.length} 个车次 (${activeSessions.map((s) => s.title).join(' + ')})`
+  }, [isFilteredBySession, activeSessions])
+
+  const handleToggleSession = (sessionId: string) => {
+    if (sessions.length <= 1) return
+    setSelectedSessionIds((prev) => {
+      if (prev === null) {
+        return [sessionId]
+      }
+      if (prev.includes(sessionId)) {
+        const next = prev.filter((id) => id !== sessionId)
+        return next.length === 0 ? null : next
+      }
+      const next = [...prev, sessionId]
+      return next.length >= sessions.length ? null : next
+    })
+  }
+
+  const handleChangeGapMinutes = (minutes: number) => {
+    setSessionGapMinutes(minutes)
+    setSelectedSessionIds(null)
+  }
+
   const handleExportHtmlReport = () => {
-    if (!result || result.matches.length === 0) return
+    if (!result || activeMatches.length === 0) return
     try {
-      const filename = downloadSquadHtmlReport(result)
+      const exportPayload: SquadDamageResult = isFilteredBySession
+        ? {
+            ...result,
+            matches: activeMatches,
+            summaries: activeSummaries,
+            customScopeLabel: activeScopeSummaryLabel || undefined,
+            generatedAt: Date.now(),
+          }
+        : result
+      const filename = downloadSquadHtmlReport(exportPayload)
       if (typeof Toast !== 'undefined') Toast.success(`已导出战报：${filename}`)
     } catch (err) {
       if (typeof Toast !== 'undefined') Toast.error(`导出失败：${err instanceof Error ? err.message : String(err)}`)
@@ -264,8 +379,8 @@ export function SquadDamagePage() {
   }, [candidates, groupFilter, friendKeyword])
 
   const sortedSummaries = useMemo(() => {
-    if (!result) return []
-    const list = [...result.summaries]
+    if (activeSummaries.length === 0) return []
+    const list = [...activeSummaries]
     list.sort((a, b) => {
       if (sortBy === 'totalDamage') return b.totalDamage - a.totalDamage
       if (sortBy === 'avgShare') return b.avgDamageShare - a.avgDamageShare
@@ -273,7 +388,7 @@ export function SquadDamagePage() {
       return b.avgDamage - a.avgDamage
     })
     return list
-  }, [result, sortBy])
+  }, [activeSummaries, sortBy])
 
   const commonQueues = useMemo(() => {
     const seen = new Set<number>([450, 420, 440, 430])
@@ -471,6 +586,20 @@ export function SquadDamagePage() {
             </button>
             <button
               type="button"
+              className={`sona-squad-chip-btn${queryMode === 'time' ? ' sona-squad-chip-btn--active' : ''}`}
+              onClick={() => {
+                setQueryMode('time')
+                if (timePreset === 'custom') {
+                  setCustomEndInput(toDateTimeLocalValue(Date.now()))
+                }
+              }}
+              disabled={querying}
+              title="按今天 / 最近12h / 最近24h / 自定义起止时间统计"
+            >
+              按时间
+            </button>
+            <button
+              type="button"
               className={`sona-squad-chip-btn${queryMode === 'week' ? ' sona-squad-chip-btn--active' : ''}`}
               onClick={() => setQueryMode('week')}
               disabled={querying}
@@ -502,6 +631,46 @@ export function SquadDamagePage() {
                   disabled={querying}
                   title="自定义目标共同对局数量 (1-200)"
                 />
+              </>
+            ) : queryMode === 'time' ? (
+              <>
+                {TIME_PRESETS.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    className={`sona-squad-chip-btn${timePreset === item.value ? ' sona-squad-chip-btn--active' : ''}`}
+                    onClick={() => {
+                      setTimePreset(item.value)
+                      if (item.value === 'custom') {
+                        setCustomEndInput(toDateTimeLocalValue(Date.now()))
+                      }
+                    }}
+                    disabled={querying}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+                {timePreset === 'custom' && (
+                  <div className="sona-squad-datetime-range">
+                    <input
+                      type="datetime-local"
+                      className="sona-squad-datetime-input"
+                      value={customStartInput}
+                      onChange={(e) => setCustomStartInput(e.target.value)}
+                      disabled={querying}
+                      title="开始时间"
+                    />
+                    <span className="sona-squad-label">~</span>
+                    <input
+                      type="datetime-local"
+                      className="sona-squad-datetime-input"
+                      value={customEndInput}
+                      onChange={(e) => setCustomEndInput(e.target.value)}
+                      disabled={querying}
+                      title="结束时间"
+                    />
+                  </div>
+                )}
               </>
             ) : (
               <>
@@ -617,11 +786,77 @@ export function SquadDamagePage() {
 
         {result && result.matches.length > 0 && (
           <>
+            {/* 自动识别开黑车次（Session）切换条 */}
+            {sessions.length > 0 && (
+              <div className="sona-squad-sessions-bar">
+                <div className="sona-squad-sessions-list">
+                  <span className="sona-squad-label" title="按相邻两局的休息间隔自动分段，点击车次可单选或多选合并">
+                    开黑车次 ({sessions.length})：
+                  </span>
+                  {sessions.length > 1 && (
+                    <button
+                      type="button"
+                      className={`sona-squad-session-btn${!isFilteredBySession ? ' sona-squad-session-btn--active' : ''}`}
+                      onClick={() => setSelectedSessionIds(null)}
+                    >
+                      <span>全部</span>
+                      <span className="sona-squad-session-meta">{result.matches.length}局</span>
+                    </button>
+                  )}
+                  {sessions.map((session) => {
+                    const isSelected =
+                      sessions.length === 1 ||
+                      (selectedSessionIds !== null && selectedSessionIds.includes(session.id))
+                    return (
+                      <button
+                        key={session.id}
+                        type="button"
+                        className={`sona-squad-session-btn${isSelected ? ' sona-squad-session-btn--active' : ''}`}
+                        onClick={() => handleToggleSession(session.id)}
+                        title={
+                          sessions.length > 1
+                            ? `点击切换「${session.title}」（支持多选合并相邻车次）`
+                            : `${session.title} · ${session.timeRangeLabel}`
+                        }
+                      >
+                        <span>{session.title}</span>
+                        <span className="sona-squad-session-meta">
+                          {session.matches.length}局 · {session.timeRangeLabel}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="sona-squad-gap-control" title="相邻两局间隔超过此时间即自动切分为不同车次">
+                  <span className="sona-squad-label">断档切分:</span>
+                  {SESSION_GAP_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.minutes}
+                      type="button"
+                      className={`sona-squad-chip-btn${sessionGapMinutes === opt.minutes ? ' sona-squad-chip-btn--active' : ''}`}
+                      onClick={() => handleChangeGapMinutes(opt.minutes)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div>
               <div className="sona-squad-section-head">
                 <span className="sona-squad-section-title">
-                  伤害对账总榜（{result.queryMode === 'week' && result.weekRange ? `${result.weekRange.label} · ` : ''}命中{' '}
-                  {result.matches.length} 场共同对局 · 共扫描 {result.scannedGames} 局
+                  伤害对账总榜（
+                  {isFilteredBySession
+                    ? `${activeScopeSummaryLabel} · ${activeMatches.length} / ${result.matches.length} 场`
+                    : `${
+                        result.queryMode === 'week' && result.weekRange
+                          ? `${result.weekRange.label} · `
+                          : result.queryMode === 'time' && result.timeRange
+                            ? `${result.timeRange.label} · `
+                            : ''
+                      }命中 ${result.matches.length} 场共同对局`}
+                  {' · '}共扫描 {result.scannedGames} 局
                   {result.aborted
                     ? ' · 已手动停止'
                     : result.queryMode === 'count' && result.matches.length < result.targetCount && result.reachedEnd
@@ -727,83 +962,128 @@ export function SquadDamagePage() {
 
             <div>
               <div className="sona-squad-section-head">
-                <span className="sona-squad-section-title">逐场共同对局明细（按对局时间倒序）</span>
+                <span className="sona-squad-section-title">
+                  逐场共同对局明细（按对局时间倒序 · 当前展示 {activeMatches.length} 场）
+                </span>
               </div>
               <div className="sona-squad-matches">
-                {result.matches.map((match) => {
-                  const topDmg = Math.max(...match.players.map((p) => p.damage), 1)
-                  const allWon = match.sameTeam ? match.players[0]?.win : null
-                  return (
-                    <div key={match.gameId} className="sona-squad-match-card">
-                      <div className="sona-squad-match-head">
-                        <div className="sona-squad-match-meta">
-                          {match.sameTeam ? (
-                            <span className={allWon ? 'sona-squad-result-win' : 'sona-squad-result-loss'}>
-                              {allWon ? '胜利' : '失败'}
-                            </span>
-                          ) : (
-                            <span className="sona-squad-result-civil">内战 / 对位</span>
-                          )}
-                          <span>{match.queueName}</span>
-                          <span>时长 {formatDuration(match.durationSec)}</span>
-                          <span>{formatTime(match.gameCreation)}</span>
-                          <span>ID: {match.gameId}</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="sona-squad-mini-btn"
-                          onClick={() => setDetailGameId(match.gameId)}
-                        >
-                          查看10人详情
-                        </button>
-                      </div>
+                {activeSessions.map((session, sIdx) => {
+                  const prevSession = sIdx > 0 ? activeSessions[sIdx - 1] : null
+                  const gapFromPrevMs =
+                    prevSession && session.endMs > 0
+                      ? Math.max(0, prevSession.startMs - session.endMs)
+                      : null
 
-                      <div className="sona-squad-match-rows">
-                        {match.players.map((mp) => {
-                          const widthPct = Math.max(4, Math.round((mp.damage / topDmg) * 100))
-                          return (
-                            <div key={mp.puuid} className="sona-squad-match-row">
-                              <div className="sona-squad-match-player">
-                                <img
-                                  className="sona-squad-champ-icon"
-                                  src={mp.championIcon || getChampIcon(mp.championId)}
-                                  alt={mp.championName}
-                                />
-                                <div className="sona-squad-player-text">
-                                  <span className="sona-squad-player-name">
-                                    {!match.sameTeam && `[${mp.teamId === 100 ? '蓝' : '红'}] `}
-                                    {mp.displayName}
+                  return (
+                    <div key={session.id} className="sona-squad-session-group">
+                      {sIdx > 0 && gapFromPrevMs !== null && (
+                        <div className="sona-squad-session-divider">
+                          <span className="sona-squad-session-divider-pill">
+                            ⏱ 间隔 {formatGapDuration(gapFromPrevMs)}
+                          </span>
+                        </div>
+                      )}
+
+                      {sessions.length > 1 && (
+                        <div className="sona-squad-session-banner">
+                          <div>
+                            <span className="sona-squad-session-banner-title">{session.title}</span>
+                            {' · '}
+                            <span>{session.matches.length} 局</span>
+                            {' · '}
+                            <span>{session.timeRangeLabel}</span>
+                          </div>
+                          {(!isFilteredBySession || activeSessions.length > 1) && (
+                            <button
+                              type="button"
+                              className="sona-squad-mini-btn"
+                              onClick={() => setSelectedSessionIds([session.id])}
+                            >
+                              只看这车
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {session.matches.map((match) => {
+                        const topDmg = Math.max(...match.players.map((p) => p.damage), 1)
+                        const allWon = match.sameTeam ? match.players[0]?.win : null
+                        return (
+                          <div key={match.gameId} className="sona-squad-match-card">
+                            <div className="sona-squad-match-head">
+                              <div className="sona-squad-match-meta">
+                                {match.sameTeam ? (
+                                  <span className={allWon ? 'sona-squad-result-win' : 'sona-squad-result-loss'}>
+                                    {allWon ? '胜利' : '失败'}
                                   </span>
-                                  <span className="sona-squad-champ-name">{mp.championName}</span>
-                                </div>
+                                ) : (
+                                  <span className="sona-squad-result-civil">内战 / 对位</span>
+                                )}
+                                <span>{match.queueName}</span>
+                                <span>时长 {formatDuration(match.durationSec)}</span>
+                                <span>{formatTime(match.gameCreation)}</span>
+                                <span>ID: {match.gameId}</span>
                               </div>
-                              <div className="sona-squad-dmg-sub">
-                                {mp.kills}/{mp.deaths}/{mp.assists}
-                              </div>
-                              <div className="sona-squad-bar-track">
-                                <div
-                                  className={`sona-squad-bar-fill${
-                                    mp.isHighestInSquad
-                                      ? ' sona-squad-bar-fill--top'
-                                      : mp.isLowestInSquad
-                                        ? ' sona-squad-bar-fill--sheep'
-                                        : ''
-                                  }`}
-                                  style={{ width: `${widthPct}%` }}
-                                />
-                              </div>
-                              <div className="sona-squad-dmg-cell">
-                                <span className="sona-squad-dmg-main">{mp.damage.toLocaleString()}</span>{' '}
-                                <span className="sona-squad-dmg-sub">({(mp.teamDamageShare * 100).toFixed(1)}%)</span>
-                              </div>
-                              <div style={{ textAlign: 'right' }}>
-                                {mp.isHighestInSquad && <span className="sona-squad-badge-top">🔥 打火</span>}
-                                {mp.isLowestInSquad && <span className="sona-squad-badge-sheep">🐑 小拇指</span>}
-                              </div>
+                              <button
+                                type="button"
+                                className="sona-squad-mini-btn"
+                                onClick={() => setDetailGameId(match.gameId)}
+                              >
+                                查看10人详情
+                              </button>
                             </div>
-                          )
-                        })}
-                      </div>
+
+                            <div className="sona-squad-match-rows">
+                              {match.players.map((mp) => {
+                                const widthPct = Math.max(4, Math.round((mp.damage / topDmg) * 100))
+                                return (
+                                  <div key={mp.puuid} className="sona-squad-match-row">
+                                    <div className="sona-squad-match-player">
+                                      <img
+                                        className="sona-squad-champ-icon"
+                                        src={mp.championIcon || getChampIcon(mp.championId)}
+                                        alt={mp.championName}
+                                      />
+                                      <div className="sona-squad-player-text">
+                                        <span className="sona-squad-player-name">
+                                          {!match.sameTeam && `[${mp.teamId === 100 ? '蓝' : '红'}] `}
+                                          {mp.displayName}
+                                        </span>
+                                        <span className="sona-squad-champ-name">{mp.championName}</span>
+                                      </div>
+                                    </div>
+                                    <div className="sona-squad-dmg-sub">
+                                      {mp.kills}/{mp.deaths}/{mp.assists}
+                                    </div>
+                                    <div className="sona-squad-bar-track">
+                                      <div
+                                        className={`sona-squad-bar-fill${
+                                          mp.isHighestInSquad
+                                            ? ' sona-squad-bar-fill--top'
+                                            : mp.isLowestInSquad
+                                              ? ' sona-squad-bar-fill--sheep'
+                                              : ''
+                                        }`}
+                                        style={{ width: `${widthPct}%` }}
+                                      />
+                                    </div>
+                                    <div className="sona-squad-dmg-cell">
+                                      <span className="sona-squad-dmg-main">{mp.damage.toLocaleString()}</span>{' '}
+                                      <span className="sona-squad-dmg-sub">
+                                        ({(mp.teamDamageShare * 100).toFixed(1)}%)
+                                      </span>
+                                    </div>
+                                    <div style={{ textAlign: 'right' }}>
+                                      {mp.isHighestInSquad && <span className="sona-squad-badge-top">🔥 打火</span>}
+                                      {mp.isLowestInSquad && <span className="sona-squad-badge-sheep">🐑 小拇指</span>}
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                   )
                 })}

@@ -13,7 +13,7 @@ export interface ChangelogEntry {
   body: string
 }
 
-const VERSION_HEADING = /^## \[(\d+\.\d+\.\d+)\](?:\s*-\s*(.+))?\s*$/
+const VERSION_HEADING = /^## \[(\d+\.\d+\.\d+(?:-yadoon\.[1-9]\d*)?)\](?:\s*-\s*(.+))?\s*$/
 
 let cachedEntries: ChangelogEntry[] | null = null
 
@@ -44,13 +44,29 @@ export function getChangelogEntries(): ChangelogEntry[] {
   return entries
 }
 
+function parseVersion(raw: string): { base: number[]; yadoon: number } {
+  const clean = raw.trim().replace(/^v/i, '')
+  const match = /^(\d+(?:\.\d+)*)(?:-yadoon\.(\d+))?$/i.exec(clean)
+  if (!match) {
+    return {
+      base: clean.split('.').map((part) => Number.parseInt(part, 10) || 0),
+      yadoon: 0,
+    }
+  }
+  return {
+    base: match[1].split('.').map((part) => Number.parseInt(part, 10) || 0),
+    yadoon: match[2] ? Number.parseInt(match[2], 10) || 0 : 0,
+  }
+}
+
 export function compareVersion(left: string, right: string): number {
-  const a = left.replace(/^v/i, '').split('.').map((part) => Number.parseInt(part, 10) || 0)
-  const b = right.replace(/^v/i, '').split('.').map((part) => Number.parseInt(part, 10) || 0)
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const diff = (a[i] ?? 0) - (b[i] ?? 0)
+  const a = parseVersion(left)
+  const b = parseVersion(right)
+  for (let i = 0; i < Math.max(a.base.length, b.base.length); i++) {
+    const diff = (a.base[i] ?? 0) - (b.base[i] ?? 0)
     if (diff !== 0) return diff > 0 ? 1 : -1
   }
+  if (a.yadoon !== b.yadoon) return a.yadoon > b.yadoon ? 1 : -1
   return 0
 }
 

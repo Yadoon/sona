@@ -72,20 +72,32 @@ function normalizeVersion(version: string): string {
   return version.trim().replace(/^v/i, '')
 }
 
+function parseVersion(version: string): { base: number[]; yadoon: number } {
+  const clean = normalizeVersion(version)
+  const match = /^(\d+(?:\.\d+)*)(?:-yadoon\.(\d+))?$/i.exec(clean)
+  if (!match) {
+    return {
+      base: clean.split('.').map((part) => Number.parseInt(part, 10) || 0),
+      yadoon: 0,
+    }
+  }
+  return {
+    base: match[1].split('.').map((part) => Number.parseInt(part, 10) || 0),
+    yadoon: match[2] ? Number.parseInt(match[2], 10) || 0 : 0,
+  }
+}
+
 function compareVersion(a: string, b: string): number {
-  const left = normalizeVersion(a).split(/[.-]/)
-  const right = normalizeVersion(b).split(/[.-]/)
-  const length = Math.max(left.length, right.length)
+  const left = parseVersion(a)
+  const right = parseVersion(b)
+  const length = Math.max(left.base.length, right.base.length)
 
   for (let index = 0; index < length; index += 1) {
-    const leftPart = Number.parseInt(left[index] ?? '0', 10)
-    const rightPart = Number.parseInt(right[index] ?? '0', 10)
-    const leftNumber = Number.isFinite(leftPart) ? leftPart : 0
-    const rightNumber = Number.isFinite(rightPart) ? rightPart : 0
-    if (leftNumber !== rightNumber) return leftNumber - rightNumber
+    const diff = (left.base[index] ?? 0) - (right.base[index] ?? 0)
+    if (diff !== 0) return diff
   }
 
-  return 0
+  return left.yadoon - right.yadoon
 }
 
 function getSkippedUpdateVersion(): string {

@@ -22,6 +22,7 @@ import {
 } from './contract'
 
 declare const __PLUGIN_VERSION__: string
+declare const __SHELL_HOT_UPDATE__: boolean
 /** 构建时由 vite.config.ts 拼接在本文件前面，执行内置本体并返回其导出。 */
 declare function __sonaLoadBundledCore(): SonaCoreModule
 
@@ -75,15 +76,58 @@ let runningSource: CoreSource = 'bundled'
 // ==================== 生命周期 ====================
 
 export function init(context: unknown) {
-  // 本地自定义构建：始终优先使用内置本体，避免被 DataStore 中缓存的远程版本覆盖
+  if (__SHELL_HOT_UPDATE__) {
+    const saved = selectSavedCore()
+    if (saved) {
+      try {
+        const remoteCore = evaluateCore(saved.code)
+        remoteCore.init(context, createEnv(saved.version, 'remote'))
+        core = remoteCore
+        runningVersion = saved.version
+        runningSource = 'remote'
+        console.info('%s 已启动热更新版本 v%s（内置 v%s）', LOG_PREFIX, saved.version, BUNDLED_VERSION)
+        return
+      } catch (error) {
+        // init 可能已经执行了一部分；回退后内置版本会再注册一遍钩子，宁可重复也不能让插件整个失效。
+        console.error('%s 热更新版本 v%s 启动失败，回退到内置版本:', LOG_PREFIX, saved.version, error)
+        blockVersion(saved.version)
+      }
+    }
+  }
+
   core = __sonaLoadBundledCore()
   core.init(context, createEnv(BUNDLED_VERSION, 'bundled'))
-  console.info('%s 已启动本地内置版本 v%s', LOG_PREFIX, BUNDLED_VERSION)
+  console.info(
+    '%s 已启动%s内置版本 v%s',
+    LOG_PREFIX,
+    __SHELL_HOT_UPDATE__ ? '' : '本地调试',
+    BUNDLED_VERSION,
+  )
 }
 
 export function load() {
   if (!core) return
-  core.load()
+
+  try {
+    core.load()
+  } catch (error) {
+    if (runningSource === 'remote') {
+      console.error('%s 热更新版本 v%s 加载失败，下次启动将回退到内置版本:', LOG_PREFIX, runningVersion, error)
+      blockVersion(runningVersion)
+      safeToast('error', `Sona v${runningVersion} 加载失败，重启客户端后将回退到 v${BUNDLED_VERSION}`)
+    }
+    throw error
+  }
+
+  if (runningSource === 'remote') {
+    DataStore.set(BOOT_KEY, { version: runningVersion, pending: false, failures: 0 } satisfies BootRecord)
+  }
+
+  if (__SHELL_HOT_UPDATE__) {
+    window.setTimeout(() => {
+      void checkForCoreUpdate()
+    }, UPDATE_CHECK_DELAY_MS)
+  }
 }
 
 // ==================== 调试入口 ====================
@@ -272,7 +316,7 @@ async function fetchManifest(): Promise<{ manifest: CoreManifest; ref: string }>
   try {
     const tag = await fetchLatestReleaseTag()
     const manifest = await fetchManifestFrom(getTagManifestUrl(tag))
-    if (compareVersion(manifest.version, tag.replace(/-yadoon\.\d+$/, '')) !== 0) {
+    if (compareVersion(manifest.version, tag) !== 0) {
       throw new Error(`${tag} 下的清单版本是 ${manifest.version}，与 tag 不一致`)
     }
     lastManifestSource = 'github-release'
@@ -333,13 +377,29 @@ async function sha256Hex(text: string): Promise<string> {
 
 // ==================== 工具 ====================
 
+function parseVersion(raw: string): { base: number[]; yadoon: number } {
+  const clean = raw.trim().replace(/^v/i, '')
+  const match = /^(\d+(?:\.\d+)*)(?:-yadoon\.(\d+))?$/i.exec(clean)
+  if (!match) {
+    return {
+      base: clean.split('.').map((part) => Number.parseInt(part, 10) || 0),
+      yadoon: 0,
+    }
+  }
+  return {
+    base: match[1].split('.').map((part) => Number.parseInt(part, 10) || 0),
+    yadoon: match[2] ? Number.parseInt(match[2], 10) || 0 : 0,
+  }
+}
+
 function compareVersion(left: string, right: string): number {
-  const a = left.replace(/^v/i, '').split('.').map((part) => Number.parseInt(part, 10) || 0)
-  const b = right.replace(/^v/i, '').split('.').map((part) => Number.parseInt(part, 10) || 0)
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const diff = (a[i] ?? 0) - (b[i] ?? 0)
+  const a = parseVersion(left)
+  const b = parseVersion(right)
+  for (let i = 0; i < Math.max(a.base.length, b.base.length); i++) {
+    const diff = (a.base[i] ?? 0) - (b.base[i] ?? 0)
     if (diff !== 0) return diff > 0 ? 1 : -1
   }
+  if (a.yadoon !== b.yadoon) return a.yadoon > b.yadoon ? 1 : -1
   return 0
 }
 

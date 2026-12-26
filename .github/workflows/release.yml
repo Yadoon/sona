@@ -28,9 +28,9 @@ jobs:
           const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
           const manifest = JSON.parse(fs.readFileSync('core-manifest.json', 'utf8'));
           const sha = crypto.createHash('sha256').update(fs.readFileSync('core.js')).digest('hex');
-          const tag = /^v(\d+\.\d+\.\d+)(?:-yadoon\.[1-9]\d*)?$/.exec(process.env.TAG);
-          if (!tag || tag[1] !== pkg.version)
-            throw new Error('Tag must be v' + pkg.version + ' or v' + pkg.version + '-yadoon.N');
+          const expectedTag = 'v' + pkg.version;
+          if (!/^v\d+\.\d+\.\d+(?:-yadoon\.[1-9]\d*)?$/.test(process.env.TAG) || process.env.TAG !== expectedTag)
+            throw new Error('Tag must match package.json version: ' + expectedTag);
           if (manifest.version !== pkg.version || manifest.sha256 !== sha)
             throw new Error('Run npm run build and commit core.js and core-manifest.json before tagging');
           NODE
