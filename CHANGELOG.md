@@ -6,6 +6,14 @@
 
 ---
 
+## [1.16.1-yadoon.4] - 2026-12-29
+
+### 🐛 修复
+
+- **修复检查更新失败导致不弹热更新提示** — 移除已失效返回 `403` 的 `corsproxy.io` 代理，改为直连 GitHub Releases API 并在限流或失败时自动兜底至 `cdn.jsdelivr.net` / `raw.githubusercontent.com` 的 `core-manifest.json`。
+
+---
+
 ## [1.16.1-yadoon.3] - 2026-12-29
 
 ### ✨ 改进

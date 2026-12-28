@@ -37,10 +37,10 @@ export interface UpdateState {
 const RELEASE_PAGE_URL = 'https://github.com/Yadoon/sona/releases'
 const GITHUB_API_LATEST = 'https://api.github.com/repos/Yadoon/sona/releases/latest'
 const GITHUB_API_RELEASES = 'https://api.github.com/repos/Yadoon/sona/releases'
-
-function wrapCorsProxy(targetUrl: string): string {
-  return `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`
-}
+const HOT_UPDATE_MANIFEST_URLS = [
+  'https://cdn.jsdelivr.net/gh/Yadoon/sona@main/core-manifest.json',
+  'https://raw.githubusercontent.com/Yadoon/sona/main/core-manifest.json',
+]
 let state: UpdateState = {
   status: 'idle',
   info: null,
@@ -114,9 +114,10 @@ function getSkippedUpdateVersion(): string {
 
 async function fetchLatestRelease(): Promise<GithubReleaseResponse> {
   const errors: string[] = []
-  const candidates: Array<{ url: string; kind: 'single' | 'array' }> = [
-    { url: wrapCorsProxy(GITHUB_API_LATEST), kind: 'single' },
-    { url: wrapCorsProxy(GITHUB_API_RELEASES), kind: 'array' },
+  const candidates: Array<{ url: string; kind: 'single' | 'array' | 'manifest' }> = [
+    { url: GITHUB_API_LATEST, kind: 'single' },
+    { url: GITHUB_API_RELEASES, kind: 'array' },
+    ...HOT_UPDATE_MANIFEST_URLS.map((url) => ({ url, kind: 'manifest' as const })),
   ]
 
   for (const { url, kind } of candidates) {
@@ -124,8 +125,9 @@ async function fetchLatestRelease(): Promise<GithubReleaseResponse> {
       const response = await fetch(url, {
         method: 'GET',
         mode: 'cors',
+        cache: 'no-store',
         headers: {
-          Accept: 'application/vnd.github+json',
+          Accept: kind === 'manifest' ? 'application/json' : 'application/vnd.github+json',
         },
       })
       const text = await response.text()
@@ -136,6 +138,22 @@ async function fetchLatestRelease(): Promise<GithubReleaseResponse> {
       }
 
       const parsed = JSON.parse(text) as unknown
+      if (kind === 'manifest') {
+        const manifest = parsed as { version?: string }
+        const version = manifest?.version ? normalizeVersion(manifest.version) : ''
+        if (!version) {
+          errors.push(`${url} -> missing manifest version`)
+          continue
+        }
+        return {
+          tag_name: `v${version}`,
+          name: `Sona v${version}`,
+          html_url: `${RELEASE_PAGE_URL}/tag/v${version}`,
+          body: '检测到新版本，可点击「确认热更新」直接下载，重启客户端后生效。',
+          published_at: '',
+        }
+      }
+
       const data = kind === 'single'
         ? (parsed as GithubReleaseResponse)
         : (Array.isArray(parsed) && parsed[0] ? (parsed[0] as GithubReleaseResponse) : null)
