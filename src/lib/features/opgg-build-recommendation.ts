@@ -17,7 +17,7 @@ import { getAllChampions, getAugmentInfo, getChampionById, getItemPrice, getQueu
 import { OpggBuildRecommendationPanel, type BuildRecommendation, type RecommendationContext } from '@/components/ui/OpggBuildRecommendationPanel'
 import { lcu, LcuEventUri, type ChampSelectSession, type ItemSet, type ItemSetBlock, type LCUEventMessage, type RunePage, type RunePagePayload } from '@/lib/lcu'
 import { store } from '@/lib/store'
-import { aramggApi, type AramggChampionRecommendation, type AramggChampionStatEntry, type AramggCoreItemBuild, type AramggMayhemAugments } from '@/lib/aramgg-api'
+import { qqHextechApi, type QqHextechAugmentEntry, type QqHextechChampionBuild, type QqHextechItemComboEntry, type QqHextechItemStatEntry } from '@/lib/qq-hextech-api'
 import {
   opggApi,
   type OpggAugmentGroup,
@@ -1614,7 +1614,7 @@ async function loadRecommendation(context: RecommendationContext): Promise<Build
   const tier = getEffectiveOpggTier(context)
 
   if (isKiwiMode(context)) {
-    return loadAramggKiwiRecommendation(context, mode, position, tier)
+    return loadQqHextechKiwiRecommendation(context, mode, position, tier)
   }
 
   const mainChampion = await getChampionWithVersionFallback({
@@ -1649,78 +1649,92 @@ async function loadRecommendation(context: RecommendationContext): Promise<Build
   }
 }
 
-async function loadAramggKiwiRecommendation(
+async function loadQqHextechKiwiRecommendation(
   context: RecommendationContext,
   mode: OpggMode,
   position: OpggPosition,
   tier: OpggTier,
 ): Promise<BuildRecommendation | null> {
-  const [opggChampion, aramgg, mayhemAugments] = await Promise.all([
+  const [qqBuild, opggChampion] = await Promise.all([
+    qqHextechApi.getChampionBuild(context.championId, { versionId: context.gameVersion }).catch((err) => {
+      logger.warn('[101.QQ] 海克斯大乱斗数据请求失败，将回退使用 OP.GG 普通大乱斗数据:', err)
+      return null
+    }),
     getChampionWithVersionFallback({
       id: context.championId,
       mode,
       tier,
       position,
     }).catch((err) => {
-      logger.warn('[OPGG] KIWI 基础配装请求失败，将只使用 ARAM.GG 数据:', err)
+      logger.warn('[OPGG] KIWI 出门装/兜底数据请求失败，将仅使用 101.QQ 数据:', err)
       return null
-    }),
-    aramggApi.getChampionRecommendation(context.championId).catch((err) => {
-      logger.warn('[ARAMGG] 海克斯推荐请求失败，将回退使用 OP.GG 大乱斗数据:', err)
-      return null
-    }),
-    aramggApi.getMayhemAugmentsZhCn().catch((err) => {
-      logger.warn('[ARAMGG] 海克斯稀有度请求失败，将尝试使用客户端资源兜底:', err)
-      return {} as AramggMayhemAugments
     }),
   ])
 
-  if (!opggChampion && !aramgg) {
-    throw new Error('ARAM.GG 与 OP.GG 配装数据均请求失败')
+  if (!qqBuild && !opggChampion) {
+    throw new Error('101.QQ 与 OP.GG 配装数据均请求失败')
   }
 
   const normal = opggChampion && isNormalChampion(opggChampion) ? opggChampion : null
-  const data = opggChampion?.data
-  const aramggCoreItems = aramgg ? mapAramggCoreItemBuilds(aramgg.coreItemBuilds) : []
-  const aramggLastItems = aramgg ? mapAramggItems(aramgg.items) : []
+  const opggData = opggChampion?.data
+  const qqCoreItems = qqBuild ? mapQqComboBuilds(qqBuild.coreBuilds) : []
+  const qqBoots = qqBuild ? mapQqComboBuilds(qqBuild.boots) : []
+  const qqLastItems = qqBuild ? mapQqItems(qqBuild.items) : []
+  const qqSummonerSpells = qqBuild ? mapQqSummonerSpells(qqBuild.summonerSpells) : []
+  const qqAugments = qqBuild ? mapQqAugments(qqBuild.augments) : []
 
-  // ARAM.GG 偶尔会在页面结构升级后暂时解析不到装备数据。海克斯模式仍然
-  // 需要优先使用它的专属数据，但每个空分段都必须退回 OP.GG，避免生成的
-  // 本地配装只剩鞋子。出门装则始终由 OP.GG 提供，因为 ARAM.GG 没有该分段。
-  if (aramggCoreItems.length === 0 || aramggLastItems.length === 0) {
+  if (qqCoreItems.length === 0 || qqBoots.length === 0 || qqLastItems.length === 0) {
     logger.warn(
-      '[BuildRecommendation] ARAM.GG 装备分段为空，回退 OP.GG：champion=%d core=%d last=%d',
+      '[BuildRecommendation] 101.QQ 海克斯装备分段存在空缺，使用 OP.GG 大乱斗兜底：champion=%d core=%d boots=%d last=%d',
       context.championId,
-      aramggCoreItems.length,
-      aramggLastItems.length,
+      qqCoreItems.length,
+      qqBoots.length,
+      qqLastItems.length,
     )
   }
 
   return {
     mode,
     modeLabel: getModeLabel(mode, context),
-    version: aramgg?.championStats?.version || opggChampion?.meta.version || context.gameVersion || '',
+    version: qqBuild?.versionId || opggChampion?.meta.version || context.gameVersion || '',
     position,
-    summary: aramgg ? getAramggSummaryLines(aramgg) : (opggChampion ? getSummaryLines(opggChampion) : []),
-    summonerSpells: normal?.data.summoner_spells ?? [],
-    starterItems: data?.starter_items ?? [],
-    boots: data?.boots ?? [],
-    coreItems: aramggCoreItems.length > 0 ? aramggCoreItems : (data?.core_items ?? []),
+    summary: qqBuild ? getQqHextechSummaryLines(qqBuild) : (opggChampion ? getSummaryLines(opggChampion) : []),
+    summonerSpells: qqSummonerSpells.length > 0 ? qqSummonerSpells : (normal?.data.summoner_spells ?? []),
+    // 101.QQ 海克斯接口无出门装分段，由 OP.GG 大乱斗提供
+    starterItems: opggData?.starter_items ?? [],
+    boots: qqBoots.length > 0 ? qqBoots : (opggData?.boots ?? []),
+    coreItems: qqCoreItems.length > 0 ? qqCoreItems : (opggData?.core_items ?? []),
     prismItems: [],
-    lastItems: aramggLastItems.length > 0 ? aramggLastItems : (data?.last_items ?? []),
+    lastItems: qqLastItems.length > 0 ? qqLastItems : (opggData?.last_items ?? []),
     runePages: [],
     matchups: [],
-    augments: aramgg ? mapAramggAugments(aramgg.augments, mayhemAugments) : [],
-    meta: undefined,
+    augments: qqAugments,
+    meta: qqBuild?.heroStats
+      ? {
+          rank: qqBuild.heroStats.rank,
+          previousRank: null,
+          rankDelta: null,
+          totalRank: getAllChampions().length || null,
+          matchCount: qqBuild.heroStats.games || null,
+          version: qqBuild.versionId,
+          updatedAt: qqBuild.statDate,
+        }
+      : (opggChampion ? getRecommendationMeta(opggChampion) : undefined),
   }
 }
 
-function getAramggSummaryLines(data: AramggChampionRecommendation): string[] {
-  const stats = data.championStats
+function getQqTierLabel(tier: number): string {
+  if (tier === 0) return 'T0'
+  return tier >= 1 && tier <= 5 ? `T${tier}` : '-'
+}
+
+function getQqHextechSummaryLines(data: QqHextechChampionBuild): string[] {
+  const stats = data.heroStats
+  if (!stats) return []
   return [
-    `总体胜率 ${formatRate(toOptionalNumber(stats?.win_rate))}`,
-    `登场 ${formatRate(toOptionalNumber(stats?.pick_rate))}`,
-    `Tier ${stats?.tier || '-'}`,
+    `总体胜率 ${formatRate(stats.winRate)}`,
+    `登场 ${formatRate(stats.pickRate)}`,
+    `Tier ${getQqTierLabel(stats.tier)}`,
   ]
 }
 
@@ -1728,45 +1742,92 @@ function formatRate(value: number | null): string {
   return value != null && Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : '-'
 }
 
-function toOptionalNumber(value: unknown): number | null {
-  if (value == null || value === '') return null
-  const numberValue = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(numberValue) ? numberValue : null
-}
-
-function toNumber(value: unknown): number {
-  const numberValue = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(numberValue) ? numberValue : 0
-}
-
-function mapAramggCoreItemBuilds(builds: AramggCoreItemBuild[]): OpggItemBuild[] {
-  return builds.map((build) => {
-    const play = toNumber(build.games)
-    const win = toNumber(build.wins)
-    return {
-      ids: build.itemIds.split(',').map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0),
-      win,
-      play,
-      pick_rate: toNumber(build.pick_rate),
-    }
-  }).filter((build) => build.ids.length > 0)
-}
-
-function mapAramggItems(items: Record<string, AramggChampionStatEntry>): OpggItemBuild[] {
-  return Object.entries(items)
-    .map(([id, item]) => ({
-      ids: [Number(id)].filter((value) => Number.isFinite(value) && value > 0),
-      win: toNumber(item.num_win_games),
-      play: toNumber(item.num_games),
-      pick_rate: toNumber(item.pick_rate),
-      tier: Number(item.tier),
+function mapQqComboBuilds(combos: QqHextechItemComboEntry[]): OpggItemBuild[] {
+  return [...combos]
+    .sort((a, b) => a.rank - b.rank)
+    .map((combo) => ({
+      ids: combo.ids,
+      win: combo.wins,
+      play: combo.games,
+      pick_rate: combo.pickRate,
     }))
     .filter((item) => item.ids.length > 0)
-    .sort((a, b) => {
-      const tierDiff = (Number.isFinite(a.tier) ? a.tier : 99) - (Number.isFinite(b.tier) ? b.tier : 99)
-      return tierDiff || b.pick_rate - a.pick_rate
+}
+
+function mapQqSummonerSpells(combos: QqHextechItemComboEntry[]): OpggItemBuild[] {
+  const filtered = combos.filter((combo) => combo.ids.length === 2 && (combo.pickRate >= 0.005 || combo.games >= 10_000))
+  const list = filtered.length > 0 ? filtered : combos.filter((combo) => combo.ids.length > 0)
+  return list
+    .sort((a, b) => b.pickRate - a.pickRate || b.winRate - a.winRate)
+    .slice(0, 5)
+    .map((combo) => ({
+      ids: combo.ids,
+      win: combo.wins,
+      play: combo.games,
+      pick_rate: combo.pickRate,
+    }))
+}
+
+function mapQqItems(items: QqHextechItemStatEntry[]): OpggItemBuild[] {
+  return items
+    .filter((item) => {
+      const price = getItemPrice(item.id)
+      // 过滤掉低价散件与药水；若价格未知（0）则保留
+      return price === 0 || price >= 1800
     })
-    .map(({ tier: _tier, ...item }) => item)
+    .sort((a, b) => b.pickRate - a.pickRate || b.winRate - a.winRate)
+    .slice(0, 20)
+    .map((item) => ({
+      ids: [item.id],
+      win: item.wins,
+      play: item.games,
+      pick_rate: item.pickRate,
+    }))
+}
+
+function normalizeQqAugmentRarity(rawRarity: number, augmentId: number): number | null {
+  const assetRarity = normalizeAugmentRarity(getAugmentInfo(augmentId)?.rarity)
+  if (assetRarity != null) return assetRarity
+  // 101.QQ 原始稀有度：1=白银, 2=黄金, 3=棱彩 → Riot 1/4/8
+  if (rawRarity === 3) return 8
+  if (rawRarity === 2) return 4
+  if (rawRarity === 1) return 1
+  return null
+}
+
+function mapQqAugments(augments: QqHextechAugmentEntry[]): BuildRecommendation['augments'] {
+  const groups = new Map<number, Array<{ id: number; pickRate: number; winRate: number; games: number }>>()
+
+  for (const augment of augments) {
+    const rarity = normalizeQqAugmentRarity(augment.rawRarity, augment.augmentId)
+    if (rarity == null) continue
+
+    const list = groups.get(rarity) ?? []
+    list.push({
+      id: augment.augmentId,
+      pickRate: augment.games > 0 ? augment.games : 0,
+      winRate: augment.winRate,
+      games: augment.games,
+    })
+    groups.set(rarity, list)
+  }
+
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => getAugmentRaritySortValue(a) - getAugmentRaritySortValue(b))
+    .map(([rarity, items]) => {
+      const totalGames = items.reduce((acc, item) => acc + item.games, 0)
+      return {
+        rarity,
+        items: items
+          .sort((a, b) => b.winRate - a.winRate || b.games - a.games)
+          .slice(0, 5)
+          .map((item) => ({
+            id: item.id,
+            pickRate: totalGames > 0 ? item.games / totalGames : 0,
+            winRate: item.winRate,
+          })),
+      }
+    })
 }
 
 function getAugmentRaritySortValue(rarity: number): number {
@@ -1789,19 +1850,6 @@ function normalizeAugmentRarity(value: unknown): number | null {
   return Number.isFinite(numeric) ? numeric : null
 }
 
-function normalizeMayhemAugmentRarity(value: unknown, mayhemAugments: AramggMayhemAugments): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return normalizeAugmentRarity(value)
-
-  const knownRarities = new Set(Object.values(mayhemAugments).map((augment) => augment.rarity))
-  if (knownRarities.has(4) || knownRarities.has(8)) return value
-
-  // Some data dumps use 0/1/2 instead of Riot's 1/4/8 rarity values.
-  if (value === 2) return 8
-  if (value === 1) return 4
-  if (value === 0) return 1
-  return value
-}
-
 function mapOpggAugments(augmentGroups: OpggAugmentGroup[]): BuildRecommendation['augments'] {
   return augmentGroups
     .map((group) => ({
@@ -1816,11 +1864,6 @@ function mapOpggAugments(augmentGroups: OpggAugmentGroup[]): BuildRecommendation
     .sort((a, b) => getAugmentRaritySortValue(a.rarity) - getAugmentRaritySortValue(b.rarity))
 }
 
-function getAramggAugmentRarity(augmentId: number, mayhemAugments: AramggMayhemAugments): number | null {
-  return normalizeAugmentRarity(getAugmentInfo(augmentId)?.rarity)
-    ?? normalizeMayhemAugmentRarity(mayhemAugments[String(augmentId)]?.rarity, mayhemAugments)
-}
-
 function mapOpggMatchups(counters: NonNullable<OpggNormalModeChampion['data']['counters']>): BuildRecommendation['matchups'] {
   return counters
     .map((counter) => ({
@@ -1830,38 +1873,6 @@ function mapOpggMatchups(counters: NonNullable<OpggNormalModeChampion['data']['c
       winRate: counter.play > 0 ? counter.win / counter.play : 0,
     }))
     .filter((counter) => counter.championId > 0 && counter.play > 0)
-}
-
-function mapAramggAugments(augments: Record<string, AramggChampionStatEntry>, mayhemAugments: AramggMayhemAugments): BuildRecommendation['augments'] {
-  const groups = new Map<number, Array<{ id: number; pickRate: number; winRate: number }>>()
-
-  Object.entries(augments).forEach(([id, augment]) => {
-    const augmentId = Number(id)
-    const rarity = getAramggAugmentRarity(augmentId, mayhemAugments)
-    if (!Number.isFinite(augmentId) || rarity == null) return
-
-    const items = groups.get(rarity) ?? []
-    items.push({
-      id: augmentId,
-      pickRate: toNumber(augment.pick_rate),
-      winRate: toNumber(augment.win_rate),
-    })
-    groups.set(rarity, items)
-  })
-
-  return Array.from(groups.entries())
-    .sort(([a], [b]) => getAugmentRaritySortValue(a) - getAugmentRaritySortValue(b))
-    .map(([rarity, items]) => ({
-      rarity,
-      items: items
-        .sort((a, b) => b.winRate - a.winRate || b.pickRate - a.pickRate)
-        .slice(0, 5)
-        .map((augment) => ({
-          id: augment.id,
-          pickRate: augment.pickRate,
-          winRate: augment.winRate,
-        })),
-    }))
 }
 
 function getRecommendationMeta(champion: OpggChampion): BuildRecommendation['meta'] {

@@ -2,7 +2,7 @@
  * 英雄选择 T 级角标
  *
  * 在客户端英雄选择列表、备选席和左侧队友头像上展示全英雄梯度：
- * 常规模式使用 OP.GG，海克斯大乱斗（KIWI）使用 ARAM.GG 的专属 T1-T5 数据。
+ * 常规模式使用 OP.GG，海克斯大乱斗（KIWI）使用 101 数据站（腾讯国服官方）实时数据，并本地重算 T0（1–3 个断档）与 T1–T5 梯度。
  * 两个独立开关：
  * - champSelectTierBadge：左侧队友头像
  * - champSelectGridTierBadge：英雄列表 / 英雄卡片 / 备选席左上角
@@ -13,7 +13,7 @@ import { logger } from '@/index'
 import { injector } from '@/lib/InjectorManager'
 import { getQueue } from '@/lib/assets'
 import { lcu, LcuEventUri, type ChampSelectSession, type LCUEventMessage } from '@/lib/lcu'
-import { aramggApi, type AramggChampionsStats } from '@/lib/aramgg-api'
+import { qqHextechApi, type QqHextechHeroRankResult } from '@/lib/qq-hextech-api'
 import { opggApi, type OpggChampionsTier, type OpggMode, type OpggRankedDataItem, type OpggTier } from '@/lib/opgg-api'
 import { store } from '@/lib/store'
 import type { GameflowPhase } from '@/types/lcu'
@@ -171,23 +171,18 @@ function buildTierMap(data: OpggChampionsTier, mode: OpggMode): Map<number, Cham
   return result
 }
 
-function buildAramggTierMap(data: AramggChampionsStats): Map<number, ChampionTierStats> {
-  const result = new Map<number, ChampionTierStats>()
+function buildQqHextechTierMap(result: QqHextechHeroRankResult): Map<number, ChampionTierStats> {
+  const map = new Map<number, ChampionTierStats>()
 
-  for (const champion of data) {
-    const championId = Number(champion.championId)
-    const tier = Number(champion.tier)
-    const winRate = champion.winRate
-    if (!Number.isFinite(championId) || championId <= 0) continue
-
-    const stats: ChampionTierStats = {
-      tier: Number.isFinite(tier) && tier >= 1 && tier <= 5 ? tier : null,
-      winRate: toValidWinRate(winRate),
+  for (const entry of result.entries) {
+    const tier = entry.tier >= 0 && entry.tier <= 5 ? entry.tier : null
+    const winRate = toValidWinRate(entry.winRate)
+    if (tier != null || winRate != null) {
+      map.set(entry.championId, { tier, winRate })
     }
-    if (stats.tier != null || stats.winRate != null) result.set(championId, stats)
   }
 
-  return result
+  return map
 }
 
 function ensureTierMap(mode: TierDataMode, tier = getEffectiveTier(mode)): Promise<Map<number, ChampionTierStats>> {
@@ -197,9 +192,9 @@ function ensureTierMap(mode: TierDataMode, tier = getEffectiveTier(mode)): Promi
   if (cached?.promise) return cached.promise
 
   const entry: TierCacheEntry = {}
-  const source = mode === 'kiwi' ? 'ARAM.GG' : 'OP.GG'
+  const source = mode === 'kiwi' ? '101.QQ' : 'OP.GG'
   entry.promise = (mode === 'kiwi'
-    ? aramggApi.getChampionsStats().then(buildAramggTierMap)
+    ? qqHextechApi.getHeroRank().then(buildQqHextechTierMap)
     : opggApi.getChampionsTier({ region: 'global', mode, tier }).then((data) => buildTierMap(data, mode)))
     .then((tierMap) => {
       entry.data = tierMap
