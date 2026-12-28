@@ -897,10 +897,137 @@
 }
 
 .sobp-augment-meta {
-  color: #40db73;
-  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #a09b8c;
+  font-size: 11px;
   white-space: nowrap;
-  margin-top: 4px;
+  margin-top: 3px;
+}
+
+.sobp-augment-delta {
+  font-size: 11.5px;
+  font-weight: 800;
+  font-family: monospace;
+}
+
+.sobp-augment-delta--pos {
+  color: #40db73;
+}
+
+.sobp-augment-delta--neg {
+  color: #ff5c6c;
+}
+
+.sobp-stage-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.sobp-stage-tab {
+  padding: 4px 10px;
+  border: 1px solid rgb(200 170 110 / 24%);
+  border-radius: 3px;
+  background: rgb(1 10 19 / 65%);
+  color: #a09b8c;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sobp-stage-tab:hover {
+  border-color: rgb(200 170 110 / 55%);
+  color: #f0e6d2;
+}
+
+.sobp-stage-tab--active {
+  border-color: #c8aa6e;
+  background: rgb(200 170 110 / 18%);
+  color: #f0e6d2;
+}
+
+.sobp-stage-loading {
+  margin-left: 6px;
+  color: #a09b8c;
+  font-size: 11px;
+  font-style: italic;
+}
+
+.sobp-avoid-wrap {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed rgb(232 64 87 / 35%);
+}
+
+.sobp-avoid-title {
+  margin: 0 0 8px;
+  color: #ff5c6c;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sobp-augment--avoid {
+  border-color: rgb(232 64 87 / 28%);
+  background: rgb(40 12 18 / 55%);
+}
+
+.sobp-weapon-wrap {
+  margin-top: 18px;
+}
+
+.sobp-weapon-wrap .sobp-section {
+  height: auto;
+  min-height: 0;
+}
+
+.sobp-weapon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.sobp-weapon-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid rgb(200 170 110 / 28%);
+  border-radius: 3px;
+  background: rgb(1 10 19 / 72%);
+}
+
+.sobp-weapon-info {
+  min-width: 0;
+}
+
+.sobp-weapon-name {
+  overflow: hidden;
+  color: #f0e6d2;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sobp-weapon-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.sobp-weapon-win {
+  color: #40db73;
+  font-weight: 700;
+}
+
+.sobp-weapon-pick {
+  color: #a09b8c;
 }
 
 .sobp-empty {

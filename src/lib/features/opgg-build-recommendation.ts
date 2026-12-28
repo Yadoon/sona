@@ -719,48 +719,59 @@ function appendItemSetBlock(blocks: ItemSetBlock[], type: string, itemIds: numbe
   if (block) blocks.push(block)
 }
 
-function buildItemSetBlocks(recommendation: BuildRecommendation): ItemSetBlock[] {
+function buildItemSetBlocks(recommendation: BuildRecommendation, isKiwi = false): ItemSetBlock[] {
   const blocks: ItemSetBlock[] = []
   const starterItems = sortItemBuildsByWinRate(recommendation.starterItems)
   const boots = sortItemBuildsByWinRate(recommendation.boots)
-  const prismItems = sortItemBuildsByWinRate(recommendation.prismItems)
+  const rawPrismItems = isKiwi
+    ? recommendation.prismItems.filter((item) => item.pick_rate >= 0.015)
+    : recommendation.prismItems
+  const prismSource = rawPrismItems.length > 0 ? rawPrismItems : recommendation.prismItems
+  const prismItems = isKiwi
+    ? [...prismSource].sort((a, b) => b.pick_rate - a.pick_rate || (b.play > 0 ? b.win / b.play : 0) - (a.play > 0 ? a.win / a.play : 0))
+    : sortItemBuildsByWinRate(prismSource)
   const coreItems = sortItemBuildsByWinRate(recommendation.coreItems)
   const lastItems = sortItemBuildsByWinRate(recommendation.lastItems)
 
-  // 1. 出门装：只留最优 1 套
+  // 1. 出门装：只留最优 1 套（保持短标题，避免局内商店排版异常）
   if (starterItems.length > 0) {
-    appendItemSetBlock(blocks, `1. 出门装${formatBuildWinRateTag(starterItems[0])}`, starterItems[0].ids)
+    appendItemSetBlock(blocks, '1. 出门装', starterItems[0].ids)
   }
 
   // 2. 鞋子：最多 3 双
   appendItemSetBlock(blocks, `${blocks.length + 1}. 鞋子`, flattenItemBuilds(boots).slice(0, 3))
 
-  // 棱彩装备（斗魂等模式）：最多 6 件
+  // 命运之武器（海克斯大乱斗） / 棱彩装备（斗魂等模式）：最多 6 件
   if (prismItems.length > 0) {
-    appendItemSetBlock(blocks, `${blocks.length + 1}. 棱彩装备`, flattenItemBuilds(prismItems).slice(0, 6))
+    appendItemSetBlock(
+      blocks,
+      `${blocks.length + 1}. ${isKiwi ? '命运之武器' : '棱彩装备'}`,
+      flattenItemBuilds(prismItems).slice(0, 6),
+    )
   }
 
-  // 3. 核心装：最多 2 套（首选 + 备选），标题标出胜率
+  // 核心装：最多 2 套（首选 + 备选）
   const topCoreBuilds = coreItems.slice(0, 2)
   const coreItemIdSet = new Set<number>()
   topCoreBuilds.forEach((build, index) => {
-    const label = index === 0 ? '核心装（首选）' : '核心装（备选）'
-    appendItemSetBlock(blocks, `${blocks.length + 1}. ${label}${formatBuildWinRateTag(build)}`, build.ids)
+    const label = index === 0 ? '核心装' : '备选核心'
+    appendItemSetBlock(blocks, `${blocks.length + 1}. ${label}`, build.ids)
     build.ids.forEach((id) => coreItemIdSet.add(Number(id)))
   })
 
-  // 4. 后续备选：剔除核心装里已有的装备，只留胜率最高的 6 件
+  // 后续备选：剔除核心装里已有的装备，只留胜率最高的 6 件
   const topLastItemIds = flattenItemBuilds(lastItems)
     .filter((id) => !coreItemIdSet.has(id))
     .slice(0, 6)
-  appendItemSetBlock(blocks, `${blocks.length + 1}. 后续备选`, sortItemIdsByPriceDesc(topLastItemIds))
+  appendItemSetBlock(blocks, `${blocks.length + 1}. 后续装备`, sortItemIdsByPriceDesc(topLastItemIds))
 
   return blocks
 }
 
 function getManagedItemSetUid(context: RecommendationContext): string {
-  // 带上模式 + 分路，使不同分路 / 模式各自拥有独立的 item set，互不覆盖
-  return `sona-${context.championId}-${resolveOpggMode(context)}-${context.position}`
+  // 区分海克斯大乱斗(kiwi)与普通大乱斗(aram)，不同模式 / 分路各自独立，互不覆盖
+  const modeKey = isKiwiMode(context) ? 'kiwi' : resolveOpggMode(context)
+  return `sona-${context.championId}-${modeKey}-${context.position}`
 }
 
 function getChampionName(championId: number): string {
@@ -805,7 +816,7 @@ function getSmartRunePageName(context: RecommendationContext): string {
 }
 
 function createManagedItemSet(context: RecommendationContext, recommendation: BuildRecommendation): ItemSet | null {
-  const blocks = buildItemSetBlocks(recommendation)
+  const blocks = buildItemSetBlocks(recommendation, isKiwiMode(context))
   if (blocks.length === 0) return null
 
   return {
@@ -1677,11 +1688,13 @@ async function loadQqHextechKiwiRecommendation(
 
   const normal = opggChampion && isNormalChampion(opggChampion) ? opggChampion : null
   const opggData = opggChampion?.data
+  const qqWeapons = qqBuild ? mapQqItems(qqBuild.weaponsOfDestiny, false) : []
   const qqCoreItems = qqBuild ? mapQqComboBuilds(qqBuild.coreBuilds) : []
   const qqBoots = qqBuild ? mapQqComboBuilds(qqBuild.boots) : []
-  const qqLastItems = qqBuild ? mapQqItems(qqBuild.items) : []
+  const qqLastItems = qqBuild ? mapQqItems(qqBuild.items, true) : []
   const qqSummonerSpells = qqBuild ? mapQqSummonerSpells(qqBuild.summonerSpells) : []
   const qqAugments = qqBuild ? mapQqAugments(qqBuild.augments) : []
+  const qqAvoidAugments = qqBuild ? mapQqAvoidAugments(qqBuild.augments) : []
 
   if (qqCoreItems.length === 0 || qqBoots.length === 0 || qqLastItems.length === 0) {
     logger.warn(
@@ -1704,11 +1717,12 @@ async function loadQqHextechKiwiRecommendation(
     starterItems: opggData?.starter_items ?? [],
     boots: qqBoots.length > 0 ? qqBoots : (opggData?.boots ?? []),
     coreItems: qqCoreItems.length > 0 ? qqCoreItems : (opggData?.core_items ?? []),
-    prismItems: [],
+    prismItems: qqWeapons,
     lastItems: qqLastItems.length > 0 ? qqLastItems : (opggData?.last_items ?? []),
     runePages: [],
     matchups: [],
     augments: qqAugments,
+    avoidAugments: qqAvoidAugments,
     meta: qqBuild?.heroStats
       ? {
           rank: qqBuild.heroStats.rank,
@@ -1768,9 +1782,10 @@ function mapQqSummonerSpells(combos: QqHextechItemComboEntry[]): OpggItemBuild[]
     }))
 }
 
-function mapQqItems(items: QqHextechItemStatEntry[]): OpggItemBuild[] {
+function mapQqItems(items: QqHextechItemStatEntry[], filterComponents = true): OpggItemBuild[] {
   return items
     .filter((item) => {
+      if (!filterComponents) return true
       const price = getItemPrice(item.id)
       // 过滤掉低价散件与药水；若价格未知（0）则保留
       return price === 0 || price >= 1800
@@ -1796,7 +1811,7 @@ function normalizeQqAugmentRarity(rawRarity: number, augmentId: number): number 
 }
 
 function mapQqAugments(augments: QqHextechAugmentEntry[]): BuildRecommendation['augments'] {
-  const groups = new Map<number, Array<{ id: number; pickRate: number; winRate: number; games: number }>>()
+  const groups = new Map<number, Array<{ id: number; winRate: number; deltaPct: number; games: number }>>()
 
   for (const augment of augments) {
     const rarity = normalizeQqAugmentRarity(augment.rawRarity, augment.augmentId)
@@ -1805,8 +1820,8 @@ function mapQqAugments(augments: QqHextechAugmentEntry[]): BuildRecommendation['
     const list = groups.get(rarity) ?? []
     list.push({
       id: augment.augmentId,
-      pickRate: augment.games > 0 ? augment.games : 0,
       winRate: augment.winRate,
+      deltaPct: augment.deltaPct,
       games: augment.games,
     })
     groups.set(rarity, list)
@@ -1819,15 +1834,31 @@ function mapQqAugments(augments: QqHextechAugmentEntry[]): BuildRecommendation['
       return {
         rarity,
         items: items
-          .sort((a, b) => b.winRate - a.winRate || b.games - a.games)
+          .sort((a, b) => b.deltaPct - a.deltaPct || b.winRate - a.winRate)
           .slice(0, 5)
           .map((item) => ({
             id: item.id,
             pickRate: totalGames > 0 ? item.games / totalGames : 0,
             winRate: item.winRate,
+            deltaPct: item.deltaPct,
           })),
       }
     })
+}
+
+function mapQqAvoidAugments(augments: QqHextechAugmentEntry[]): NonNullable<BuildRecommendation['avoidAugments']> {
+  const totalGames = augments.reduce((acc, a) => acc + a.games, 0)
+  return augments
+    .filter((entry) => entry.deltaPct < 0 && entry.games >= 500)
+    .sort((a, b) => a.deltaPct - b.deltaPct)
+    .slice(0, 5)
+    .map((entry) => ({
+      id: entry.augmentId,
+      rarity: normalizeQqAugmentRarity(entry.rawRarity, entry.augmentId) ?? 1,
+      pickRate: totalGames > 0 ? entry.games / totalGames : 0,
+      winRate: entry.winRate,
+      deltaPct: entry.deltaPct,
+    }))
 }
 
 function getAugmentRaritySortValue(rarity: number): number {

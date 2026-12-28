@@ -78,6 +78,7 @@ export interface QqHextechChampionBuild {
   versionId: string
   statDate: string
   heroStats: QqHextechHeroRankEntry | null
+  weaponsOfDestiny: QqHextechItemStatEntry[]
   coreBuilds: QqHextechItemComboEntry[]
   boots: QqHextechItemComboEntry[]
   items: QqHextechItemStatEntry[]
@@ -203,6 +204,30 @@ function parseItemPerfDetails(raw: unknown): QqHextechItemStatEntry[] {
   return result
 }
 
+function parseWeaponOfDestinyDetails(raw: unknown): QqHextechItemStatEntry[] {
+  if (typeof raw !== 'string' || !raw.trim()) return []
+  const result: QqHextechItemStatEntry[] = []
+
+  for (const row of raw.split('#')) {
+    if (!row) continue
+    // 格式：rank_itemId_games_wins_winRatePct_pickRatePct
+    const [_rankStr, idStr, gamesStr, winsStr, winRateStr, pickRateStr] = row.split('_')
+    const id = Number(idStr)
+    if (!Number.isFinite(id) || id <= 0) continue
+
+    result.push({
+      id,
+      games: toNumber(gamesStr),
+      wins: toNumber(winsStr),
+      winRate: toNumber(winRateStr) / 100,
+      pickRate: toNumber(pickRateStr) / 100,
+      sampleLabel: '',
+    })
+  }
+
+  return result
+}
+
 function parseAugmentPerfDetails(raw: unknown): QqHextechAugmentEntry[] {
   if (typeof raw !== 'string' || !raw.trim()) return []
   const result: QqHextechAugmentEntry[] = []
@@ -297,6 +322,7 @@ export class QqHextechDataApi {
   private resolvedVersionId: string | null = null
   private heroRankCache = new Map<string, QqHextechHeroRankResult>()
   private heroRankPromises = new Map<string, Promise<QqHextechHeroRankResult>>()
+  private augmentStageCache = new Map<string, QqHextechAugmentEntry[]>()
 
   async resolveVersionId(preferredVersion?: string): Promise<string> {
     const normalized = normalizeQqVersionId(preferredVersion)
@@ -381,23 +407,53 @@ export class QqHextechDataApi {
     return promise
   }
 
+  async getAugmentsByStage(
+    championId: number,
+    stage: number,
+    options: QqHextechRequestOptions = {},
+  ): Promise<QqHextechAugmentEntry[]> {
+    const versionId = normalizeQqVersionId(options.versionId) || this.resolvedVersionId || DEFAULT_FALLBACK_VERSION
+    const cacheKey = `${versionId}:${championId}:${stage}`
+    if (options.signal == null && this.augmentStageCache.has(cacheKey)) {
+      return this.augmentStageCache.get(cacheKey)!
+    }
+
+    const json = await this.request(
+      `/hex_hero_augment_performance?city_id=255&stage=${stage}&rarity=255&gain_filter=255&sort_metric=1&sort_order=2&version_id=${encodeURIComponent(versionId)}&championid=${championId}`,
+      options,
+    )
+    const parsed = parseOdpResultJson(json)
+    const entries = parseAugmentPerfDetails(parsed?.data_details)
+    if (options.signal == null) {
+      this.augmentStageCache.set(cacheKey, entries)
+    }
+    return entries
+  }
+
   async getChampionBuild(championId: number, options: QqHextechRequestOptions = {}): Promise<QqHextechChampionBuild> {
     // 先确保拿到可用版本（同时也能缓存全英雄榜，方便提取该英雄总览胜率/排名/T级）
     const rankResult = await this.getHeroRank(options).catch(() => null)
     const versionId = rankResult?.versionId || normalizeQqVersionId(options.versionId) || this.resolvedVersionId || DEFAULT_FALLBACK_VERSION
     const heroStats = rankResult?.entries.find((e) => e.championId === championId) ?? null
 
-    const [shoesCoreJson, equipPerfJson, summonerJson, augmentJson] = await Promise.all([
+    const [weaponsJson, shoesCoreJson, equipPerfJson, summonerJson, augmentJson] = await Promise.all([
+      this.request(`/hex_hero_weapon_of_destiny?version_id=${encodeURIComponent(versionId)}&championid=${championId}`, options).catch(() => null),
       this.request(`/hex_station_hero_shoes_core?version_id=${encodeURIComponent(versionId)}&championid=${championId}`, options).catch(() => null),
       this.request(`/hex_station_hero_equip_perf?version_id=${encodeURIComponent(versionId)}&championid=${championId}&augmentid=255&item_type=0&hide_low_sample=1&sort_metric=1&sort_order=2`, options).catch(() => null),
       this.request(`/hex_station_hero_summoner_skill?version_id=${encodeURIComponent(versionId)}&championid=${championId}`, options).catch(() => null),
       this.request(`/hex_hero_augment_performance?city_id=255&stage=255&rarity=255&gain_filter=255&sort_metric=1&sort_order=2&version_id=${encodeURIComponent(versionId)}&championid=${championId}`, options).catch(() => null),
     ])
 
+    const weapons = weaponsJson ? parseOdpResultJson(weaponsJson) : null
     const shoesCore = shoesCoreJson ? parseOdpResultJson(shoesCoreJson) : null
     const equipPerf = equipPerfJson ? parseOdpResultJson(equipPerfJson) : null
     const summoner = summonerJson ? parseOdpResultJson(summonerJson) : null
     const augment = augmentJson ? parseOdpResultJson(augmentJson) : null
+
+    const augments = parseAugmentPerfDetails(augment?.data_details)
+    if (options.signal == null && augments.length > 0) {
+      this.augmentStageCache.set(`${versionId}:${championId}:255`, augments)
+    }
 
     const statDate =
       (typeof shoesCore?.dtstatdate === 'string' && shoesCore.dtstatdate)
@@ -410,11 +466,12 @@ export class QqHextechDataApi {
       versionId,
       statDate,
       heroStats,
+      weaponsOfDestiny: parseWeaponOfDestinyDetails(weapons?.data_details),
       coreBuilds: parseComboDetails(shoesCore?.triple_details),
       boots: parseComboDetails(shoesCore?.shoes_details),
       items: parseItemPerfDetails(equipPerf?.datadetails),
       summonerSpells: parseComboDetails(summoner?.datadetails),
-      augments: parseAugmentPerfDetails(augment?.data_details),
+      augments,
     }
   }
 

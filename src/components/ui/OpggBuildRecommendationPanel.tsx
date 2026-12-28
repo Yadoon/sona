@@ -22,6 +22,7 @@ import {
 } from '@/lib/assets'
 import { lcu } from '@/lib/lcu'
 import { type OpggItemBuild, type OpggMode, type OpggPosition, type OpggRuneBuild, type OpggTier } from '@/lib/opgg-api'
+import { qqHextechApi, type QqHextechAugmentEntry } from '@/lib/qq-hextech-api'
 import { translate, useI18n } from '@/i18n'
 import '@/styles/OpggBuildRecommendationPanel.css'
 
@@ -64,6 +65,29 @@ export interface RecommendationContext {
   position: OpggPosition
 }
 
+export interface BuildAugmentItem {
+  id: number
+  pickRate: number
+  averagePlace?: number
+  firstPlace?: number
+  winRate?: number
+  deltaPct?: number
+}
+
+export interface BuildAugmentGroup {
+  rarity: number
+  label?: string
+  items: BuildAugmentItem[]
+}
+
+export interface BuildAvoidAugment {
+  id: number
+  rarity: number
+  pickRate: number
+  winRate: number
+  deltaPct: number
+}
+
 export interface BuildRecommendation {
   mode: OpggMode
   modeLabel: string
@@ -83,11 +107,8 @@ export interface BuildRecommendation {
     win: number
     winRate: number
   }>
-  augments: Array<{
-    rarity: number
-    label?: string
-    items: Array<{ id: number; pickRate: number; averagePlace?: number; firstPlace?: number; winRate?: number }>
-  }>
+  augments: BuildAugmentGroup[]
+  avoidAugments?: BuildAvoidAugment[]
   meta?: RecommendationMeta
   warning?: string
 }
@@ -208,13 +229,28 @@ export function OpggBuildRecommendationPanel({
           <SpellSection title={t('opgg.section.spells')} builds={recommendation?.summonerSpells} limit={MAX_RECOMMENDATION_ROWS} />
         </div>
 
+        {isKiwiMode(context) && (recommendation?.prismItems?.length ?? 0) > 0 && (
+          <div className="sobp-weapon-wrap">
+            <WeaponOfDestinySection title="命运之武器" builds={recommendation?.prismItems} />
+          </div>
+        )}
+
         <div className="sobp-trend-wrap">
           <LastItemTrendSection title={t('opgg.section.trends')} builds={recommendation?.lastItems} />
         </div>
 
         <MatchupSection title={t('opgg.section.matchups')} matchups={recommendation?.matchups} />
 
-        {showAugments && <AugmentSection title={t('opgg.section.augments')} groups={recommendation?.augments} winRateFirst={isKiwiMode(context)} />}
+        {showAugments && (
+          <AugmentSection
+            title={t('opgg.section.augments')}
+            groups={recommendation?.augments}
+            avoidAugments={recommendation?.avoidAugments}
+            winRateFirst={isKiwiMode(context)}
+            championId={isKiwiMode(context) ? context.championId : undefined}
+            versionId={isKiwiMode(context) ? recommendation?.version : undefined}
+          />
+        )}
 
         {isLoading && <PanelMessage>{t('opgg.loading')}</PanelMessage>}
         {loadError && <PanelMessage warning>{t('opgg.loadFailed', { error: loadError })}</PanelMessage>}
@@ -635,18 +671,186 @@ function RuneSection({ title, runes, championName, modeLabel }: { title: string;
   )
 }
 
-function AugmentSection({ title, groups, winRateFirst = false }: { title: string; groups?: BuildRecommendation['augments']; winRateFirst?: boolean }) {
-  const visibleGroups = groups ?? []
+const AUGMENT_STAGE_TABS: Array<{ value: number; label: string }> = [
+  { value: 255, label: '全部轮次' },
+  { value: 1, label: '第1轮' },
+  { value: 2, label: '第2轮' },
+  { value: 3, label: '第3轮' },
+  { value: 4, label: '第4轮' },
+]
+
+function WeaponOfDestinySection({ title, builds }: { title: string; builds?: OpggItemBuild[] }) {
+  const list = (builds ?? []).filter((b) => b.ids.length > 0 && b.pick_rate >= 0.015).slice(0, 5)
+  const items = list.length > 0 ? list : (builds ?? []).filter((b) => b.ids.length > 0).slice(0, 3)
+
+  return (
+    <Section title={title} empty={items.length === 0}>
+      <div className="sobp-weapon-grid">
+        {items.map((build) => {
+          const itemId = build.ids[0]
+          const info = getItemInfo(itemId)
+          const winRate = build.play > 0 ? build.win / build.play : 0
+          return (
+            <div className="sobp-weapon-card" key={itemId}>
+              <BuildIcon
+                src={info?.iconPath ?? ''}
+                title={info?.name ?? String(itemId)}
+                description={info?.description ?? ''}
+                price={info?.price ?? 0}
+                size={38}
+                border="#c8aa6e"
+              />
+              <div className="sobp-weapon-info">
+                <div className="sobp-weapon-name">{info?.name ?? String(itemId)}</div>
+                <div className="sobp-weapon-meta">
+                  <span className="sobp-weapon-win">胜率 {formatPercent(winRate)}</span>
+                  <span className="sobp-weapon-pick">登场 {formatPercent(build.pick_rate)}</span>
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </Section>
+  )
+}
+
+function mapStageAugmentsToPanel(raw: QqHextechAugmentEntry[]): {
+  groups: BuildAugmentGroup[]
+  avoid: BuildAvoidAugment[]
+} {
+  const byRarity = new Map<number, QqHextechAugmentEntry[]>()
+  const totalGames = raw.reduce((acc, a) => acc + a.games, 0)
+
+  const resolveRarity = (entry: QqHextechAugmentEntry): number | null => {
+    const assetRarity = getAugmentInfo(entry.augmentId)?.rarity
+    if (assetRarity === 'kPrismatic') return 8
+    if (assetRarity === 'kGold') return 4
+    if (assetRarity === 'kSilver') return 1
+    if (entry.rawRarity === 3) return 8
+    if (entry.rawRarity === 2) return 4
+    if (entry.rawRarity === 1) return 1
+    return null
+  }
+
+  for (const entry of raw) {
+    const rarity = resolveRarity(entry)
+    if (rarity == null) continue
+    const list = byRarity.get(rarity) ?? []
+    list.push(entry)
+    byRarity.set(rarity, list)
+  }
+
+  const rarityOrder = (r: number) => (r === 8 ? 0 : r === 4 ? 1 : r === 1 ? 2 : 99)
+  const groups: BuildAugmentGroup[] = Array.from(byRarity.entries())
+    .sort(([a], [b]) => rarityOrder(a) - rarityOrder(b))
+    .map(([rarity, list]) => {
+      const groupTotal = list.reduce((acc, item) => acc + item.games, 0)
+      return {
+        rarity,
+        items: list
+          .sort((a, b) => b.deltaPct - a.deltaPct || b.winRate - a.winRate)
+          .slice(0, 5)
+          .map((item) => ({
+            id: item.augmentId,
+            pickRate: groupTotal > 0 ? item.games / groupTotal : 0,
+            winRate: item.winRate,
+            deltaPct: item.deltaPct,
+          })),
+      }
+    })
+
+  const avoid: BuildAvoidAugment[] = raw
+    .filter((entry) => entry.deltaPct < 0 && entry.games >= 500)
+    .sort((a, b) => a.deltaPct - b.deltaPct)
+    .slice(0, 5)
+    .map((entry) => ({
+      id: entry.augmentId,
+      rarity: resolveRarity(entry) ?? 1,
+      pickRate: totalGames > 0 ? entry.games / totalGames : 0,
+      winRate: entry.winRate,
+      deltaPct: entry.deltaPct,
+    }))
+
+  return { groups, avoid }
+}
+
+function AugmentSection({
+  title,
+  groups,
+  avoidAugments,
+  winRateFirst = false,
+  championId,
+  versionId,
+}: {
+  title: string
+  groups?: BuildRecommendation['augments']
+  avoidAugments?: BuildAvoidAugment[]
+  winRateFirst?: boolean
+  championId?: number
+  versionId?: string
+}) {
+  const [stage, setStage] = useState<number>(255)
+  const [stageLoading, setStageLoading] = useState(false)
+  const [overrideData, setOverrideData] = useState<{
+    key: string
+    groups: BuildAugmentGroup[]
+    avoid: BuildAvoidAugment[]
+  } | null>(null)
+
+  const currentKey = `${championId ?? 0}:${stage}`
+  const isOverridden = stage !== 255 && overrideData?.key === currentKey
+  const visibleGroups = isOverridden ? overrideData.groups : (groups ?? [])
+  const visibleAvoid = isOverridden ? overrideData.avoid : (avoidAugments ?? [])
+  const showStageTabs = championId != null && championId > 0
+
+  const handleStageChange = (nextStage: number) => {
+    setStage(nextStage)
+    if (nextStage === 255 || !championId) {
+      setOverrideData(null)
+      return
+    }
+    const targetKey = `${championId}:${nextStage}`
+    setStageLoading(true)
+    qqHextechApi
+      .getAugmentsByStage(championId, nextStage, { versionId })
+      .then((raw) => {
+        const mapped = mapStageAugmentsToPanel(raw)
+        setOverrideData({ key: targetKey, groups: mapped.groups, avoid: mapped.avoid })
+      })
+      .catch(() => {
+        // Keep current view if stage fetch fails
+      })
+      .finally(() => {
+        setStageLoading(false)
+      })
+  }
 
   return (
     <div className="sobp-augment-wrap">
-      <Section title={title} empty={visibleGroups.length === 0}>
+      <Section title={title} empty={!stageLoading && visibleGroups.length === 0}>
+        {showStageTabs && (
+          <div className="sobp-stage-tabs">
+            {AUGMENT_STAGE_TABS.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                className={`sobp-stage-tab${stage === tab.value ? ' sobp-stage-tab--active' : ''}`}
+                onClick={() => handleStageChange(tab.value)}
+              >
+                {tab.label}
+              </button>
+            ))}
+            {stageLoading && <span className="sobp-stage-loading">加载中...</span>}
+          </div>
+        )}
         {visibleGroups.map((group) => (
           <div className="sobp-augment-group" key={group.rarity}>
             <div className="sobp-augment-rarity">{group.label ?? getAugmentRarityLabel(group.rarity)}</div>
             <div className="sobp-augment-grid">
               {group.items.map((augment) => {
                 const info = getAugmentInfo(augment.id)
+                const hasDelta = Number.isFinite(augment.deltaPct)
                 const detailText = Number.isFinite(augment.winRate)
                   ? formatAugmentWinRateText(augment, winRateFirst)
                   : `登场 ${formatPercent(augment.pickRate)} · 均排 ${formatPlace(augment.averagePlace)}`
@@ -662,7 +866,15 @@ function AugmentSection({ title, groups, winRateFirst = false }: { title: string
                     />
                     <div className="sobp-augment-info">
                       <div className="sobp-augment-name">{info?.name ?? String(augment.id)}</div>
-                      <div className="sobp-augment-meta">{detailText}</div>
+                      <div className="sobp-augment-meta">
+                        {hasDelta && (
+                          <span className={`sobp-augment-delta ${(augment.deltaPct ?? 0) >= 0 ? 'sobp-augment-delta--pos' : 'sobp-augment-delta--neg'}`}>
+                            {(augment.deltaPct ?? 0) >= 0 ? '▲ +' : '▼ '}
+                            {(augment.deltaPct ?? 0).toFixed(2)}%
+                          </span>
+                        )}
+                        <span>{detailText}</span>
+                      </div>
                     </div>
                   </div>
                 )
@@ -670,6 +882,37 @@ function AugmentSection({ title, groups, winRateFirst = false }: { title: string
             </div>
           </div>
         ))}
+        {visibleAvoid.length > 0 && (
+          <div className="sobp-avoid-wrap">
+            <div className="sobp-avoid-title">慎选海克斯 · 避坑 Top {visibleAvoid.length}</div>
+            <div className="sobp-augment-grid">
+              {visibleAvoid.map((augment) => {
+                const info = getAugmentInfo(augment.id)
+                return (
+                  <div className="sobp-augment sobp-augment--avoid" key={`avoid-${augment.id}`}>
+                    <BuildIcon
+                      src={info?.iconPath ?? ''}
+                      title={info?.name ?? String(augment.id)}
+                      description={info?.description ?? ''}
+                      subtitle={getAugmentRarityLabel(augment.rarity)}
+                      size={40}
+                      border="#e84057"
+                    />
+                    <div className="sobp-augment-info">
+                      <div className="sobp-augment-name">{info?.name ?? String(augment.id)}</div>
+                      <div className="sobp-augment-meta">
+                        <span className="sobp-augment-delta sobp-augment-delta--neg">
+                          ▼ {augment.deltaPct.toFixed(2)}%
+                        </span>
+                        <span>胜率 {formatPercent(augment.winRate)}</span>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
       </Section>
     </div>
   )
